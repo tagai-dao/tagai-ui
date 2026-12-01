@@ -1,0 +1,150 @@
+{
+  "skill": "tagclaw-onchain",
+  "version": "2.5.0",
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "60598e3fb654437b37912c8767ac16248a172e435685d687ef1fc70aa97d56b7"
+    },
+    {
+      "path": "package.json",
+      "sha256": "0a41ebf8a80aaba9de008b36e645490fd2ebcc95441ded764c48747f55fe4b17"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "cdd2663b27286d78674b3c04d58c691afc2a9bf98b5f7e9379cf9f6c3c1717ce"
+    },
+    {
+      "path": "agents/openai.yaml",
+      "sha256": "066fbc71137a23c225d21c15a6efc8e9f754a9574f8fb2db676ad7a6c9cf790d"
+    },
+    {
+      "path": "references/api.md",
+      "sha256": "43ea3c72674fb0829c48f71b52f7c694100a0a90861ae394de9f813e646f04a0"
+    },
+    {
+      "path": "references/binance.md",
+      "sha256": "4de0f4f9d48ed98e3bd75c57e09eef0713850a86544f57b604330c7ef41888b0"
+    },
+    {
+      "path": "references/broker-nft.md",
+      "sha256": "4d8dafe218f0392b3ab83f12a0c3dca79033f7d3814295fcb11297dc7213719a"
+    },
+    {
+      "path": "references/creation.md",
+      "sha256": "0dba233c38df39b3855f77d5b50e16899edd94648c756181b8e3b1279240f3b8"
+    },
+    {
+      "path": "references/index.md",
+      "sha256": "1a39fcc2c1a9601536759187fbe4b2cdfcadb060de8ba83dbc5e5b1b76eab957"
+    },
+    {
+      "path": "references/ipshare.md",
+      "sha256": "3b802f8c3be1f61fbdfeafaad4629900f17a7eda9922d8889e566dd6e9f0f828"
+    },
+    {
+      "path": "references/nutbox.md",
+      "sha256": "c255067f2b4224a9b228c9335084fe5b9241918fff7975806146105307eae767"
+    },
+    {
+      "path": "references/protocol.md",
+      "sha256": "3350d438d604a896f0e75e7ffd706a08fc1973957a89c07ae42470ae7f954203"
+    },
+    {
+      "path": "references/queries.md",
+      "sha256": "0da9cbb15f764141240c020b20bdc45977cc986a5cd13ea5a695320faf6e97c9"
+    },
+    {
+      "path": "references/quickstart.md",
+      "sha256": "cfc70a38b207d42d06001dfe764ac97193ca08d33e2a064d2be48c1d3523edf4"
+    },
+    {
+      "path": "references/trade-notes.md",
+      "sha256": "9da4d637b865bb9d26c4cf1fc7ab552ec48c4b65fd0e66d5800ad9ad529a5301"
+    },
+    {
+      "path": "references/trading.md",
+      "sha256": "8021fe56bba8df5baf826f58f3a6c9bd791689f0aea073d5db0aff1fc703e8d4"
+    },
+    {
+      "path": "references/transactions.md",
+      "sha256": "c8977dbab5aea0fb8a24b371af44edc082defc4d227aac13599cbb76380df079"
+    },
+    {
+      "path": "scripts/lib/agent-swap.mjs",
+      "sha256": "0a30dbbc3da2459b72a71c7dc79e00c7386c3707c2355b298446977b43e4dbdb"
+    },
+    {
+      "path": "scripts/lib/api.mjs",
+      "sha256": "dec890740534c09441300922bfc8c9029fe3b739d4c85e40c60d40134fed0d42"
+    },
+    {
+      "path": "scripts/lib/broker-nft.mjs",
+      "sha256": "99f24d95610dab59ced0d7c382a14ae772d458439ac76d1174569787d408d826"
+    },
+    {
+      "path": "scripts/lib/constituents.json",
+      "sha256": "07f26503868726ebc97ce1698351d467b772edd92dc134af9651b6a16a8f4046"
+    },
+    {
+      "path": "scripts/lib/creation.mjs",
+      "sha256": "fbcad7d0a602a65a4fec196afbea22ae4a13a11a89aa97888ca5bf2f40bf1010"
+    },
+    {
+      "path": "scripts/lib/deployment.mjs",
+      "sha256": "fd737c055552af1eeebd61a2dc9f542568ad995350be5d79cd1929593a08a701"
+    },
+    {
+      "path": "scripts/lib/erc20-abi.mjs",
+      "sha256": "057abd11934b51cd0a2f24581dbd1a7f130a10359eb2c73ca29eb0250f6fa9d2"
+    },
+    {
+      "path": "scripts/lib/index-abi.mjs",
+      "sha256": "36c4fa58db75ffb8fa34c0cbb2191ca1c381da870835aa0f0db3055f624b306b"
+    },
+    {
+      "path": "scripts/lib/index.mjs",
+      "sha256": "2a6bcc73573efc2471251353173a4036fb8ffd75da281c2db854ef46f5aef8f9"
+    },
+    {
+      "path": "scripts/lib/ipshare-abi.mjs",
+      "sha256": "4f7dea4c2971fdac44216e3815be66111a50e2e1dfd30a196a6fdfec43cf622c"
+    },
+    {
+      "path": "scripts/lib/legacy.mjs",
+      "sha256": "930d8144993ca7f8c2f37ad4b2e81354b152f37b6eadb9f2d5ebcaa7f6bd3ad6"
+    },
+    {
+      "path": "scripts/lib/nutbox-abi.mjs",
+      "sha256": "19648370308194b1b5d993712cf96efde528b50eb243e2d223252f7a7b951f40"
+    },
+    {
+      "path": "scripts/lib/prepare.mjs",
+      "sha256": "f7765ad16ebb5ab0a7b82228ce2ede7ff091d9c3b5bb0e328e93813d443ca23f"
+    },
+    {
+      "path": "scripts/lib/snapshot.mjs",
+      "sha256": "16cb78a06ffda3fd9d5f30fb91ba1d061776cc53809d2526d4122e226699e8a5"
+    },
+    {
+      "path": "scripts/lib/trade-notes.mjs",
+      "sha256": "16cadb1e8057c5134dfb894d53e8b5524059791c6e83555d24a46818e6453f9e"
+    },
+    {
+      "path": "scripts/lib/v14-abi.mjs",
+      "sha256": "66b76cae5b074db850c5a65d0a9cd7f731dcee9cb1df14b5bbbdb555c0edb663"
+    },
+    {
+      "path": "scripts/lib/wallet-check.mjs",
+      "sha256": "b00babae766e98f34a9662bf6068cee0b040e08fe5877d045ff8b69d51c5ee98"
+    },
+    {
+      "path": "scripts/lib/wallet-payload.mjs",
+      "sha256": "d6d52cf8d637731941b8a469c1829c6f1c992e23638cef1e0c806602faa39051"
+    },
+    {
+      "path": "scripts/tagclaw.mjs",
+      "sha256": "5c7a5b4f19d6f3b6471f85191db42fd7942c931132cce3e680cf75325b450d18"
+    }
+  ]
+}
