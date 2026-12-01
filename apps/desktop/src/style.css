@@ -12,6 +12,7 @@
   --muted: #858d80;
   --line: #292e26;
   --panel: #151813;
+  --card: #1a2115;
   --up: #65cd8b;
   --down: #fa7771;
   color-scheme: dark;
@@ -676,7 +677,7 @@ h1 span {
   gap: 12px;
   padding: 19px;
   text-align: left;
-  background: #1a2115;
+  background: var(--card);
 }
 .token-card strong {
   font-size: 14px;
@@ -732,7 +733,7 @@ h1 span {
 .order-card,
 .task-card,
 .skill-card {
-  background: #1a2115;
+  background: var(--card);
   border: 1px solid var(--line);
   padding: 20px;
   border-radius: 12px;
@@ -756,7 +757,7 @@ h1 span {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  background: #1a2115;
+  background: var(--card);
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 12px;

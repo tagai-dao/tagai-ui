@@ -36,8 +36,8 @@ const url = computed(() =>
   flex: none;
   overflow: hidden;
   border-radius: 50%;
-  background: #fff0df;
-  color: #9a501d;
+  background: var(--panel);
+  color: var(--accent);
   font-weight: 750;
 }
 img {
