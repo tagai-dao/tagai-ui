@@ -117,9 +117,9 @@ try {
   await page
     .getByRole("button", { name: "连接 Binance Wallet", exact: true })
     .click();
-  await page.getByRole("button", { name: "取消等待" }).click();
+  await page.getByRole("button", { name: "取消本次登录" }).click();
   await page.waitForFunction(
-    () => !document.querySelector(".notice")?.textContent.includes("123456"),
+    () => !document.querySelector(".wallet-login .pairing-code"),
   );
   await page.waitForFunction(() =>
     document.querySelector(".wallet-box")?.textContent.includes("UNCONNECTED"),
