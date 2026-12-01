@@ -88,7 +88,7 @@ test("AI search flows through the service and the production protocol allowlist 
     rmSync(directory, { recursive: true });
   }
 });
-test("wallet readiness uses the same fixed adapter with cancellation rather than a global baw executable", async () => {
+test("wallet readiness uses the shared adapter and cancellation rather than a separate CLI runner", async () => {
   const controller = new AbortController(),
     calls = [];
   const prepare = createProtocol({

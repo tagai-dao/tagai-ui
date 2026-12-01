@@ -9,6 +9,7 @@ import {
   powerMonitor,
   Menu,
   dialog,
+  session,
 } from "electron";
 import fs from "node:fs";
 import path from "node:path";
@@ -46,6 +47,9 @@ const methods = new Set([
   "wallet.signin",
   "wallet.verify",
   "wallet.signout",
+  "wallet.snapshot",
+  "wallet.cancelLogin",
+  "wallet.pause",
   "order.preview",
   "order.execute",
   "order.reconcile",
@@ -124,6 +128,31 @@ function startWorker(key) {
       stdio: "pipe",
     });
     worker.on("message", (message) => {
+      if (message.networkRequest) {
+        const target = worker;
+        void session.defaultSession
+          .resolveProxy(
+            message.target === "codex"
+              ? "https://chatgpt.com"
+              : "https://www.binance.com",
+          )
+          .then(
+            (proxy) =>
+              target.postMessage({
+                type: "network",
+                id: message.networkRequest,
+                proxy,
+              }),
+            () =>
+              target.postMessage({
+                type: "network",
+                id: message.networkRequest,
+                error: true,
+              }),
+          )
+          .catch(() => {});
+        return;
+      }
       if (message.fatal) {
         reject(new Error(message.error));
         return;
@@ -167,9 +196,22 @@ function startWorker(key) {
     });
     worker.postMessage({
       type: "init",
+      codexEnabled:
+        !app.isPackaged ||
+        String(
+          JSON.parse(
+            fs.readFileSync(
+              path.join(app.getAppPath(), "package.json"),
+              "utf8",
+            ),
+          ).tagclawLocalCodex,
+        ) === "true",
       directory: app.getPath("userData"),
       key,
       executable: process.execPath,
+      walletEntry: app.isPackaged
+        ? path.join(process.resourcesPath, "wallet-runtime/wallet-entry.mjs")
+        : path.join(root, "../runtime/wallet-entry.mjs"),
     });
   });
   ready.catch(() => {});

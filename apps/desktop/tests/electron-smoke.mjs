@@ -13,6 +13,23 @@ const launchOptions = {
   args: [".", `--user-data-dir=${directory}`],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: "" },
 };
+if (process.env.TAGCLAW_FINDER_ENV === "1") {
+  launchOptions.env.PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+  for (const key of [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+  ])
+    delete launchOptions.env[key];
+}
 let application = await electron.launch(launchOptions);
 try {
   const page = await application.firstWindow();
@@ -25,7 +42,7 @@ try {
   assert.equal(capability.chainId, 56);
   const wallet = await page.evaluate(async () => {
     try {
-      return await window.tagclaw.invoke("wallet.status");
+      return await window.tagclaw.invoke("wallet.snapshot");
     } catch (error) {
       return { unavailable: error.message };
     }
@@ -42,6 +59,38 @@ try {
     );
   if (wallet.unavailable)
     console.log(JSON.stringify({ walletReadUnavailable: wallet.unavailable }));
+  if (process.env.EXPECT_WALLET_CONNECTED === "1") {
+    assert.equal(
+      wallet.status,
+      "CONNECTED",
+      "existing shared wallet session must be reusable",
+    );
+    assert.match(wallet.address, /^0x[0-9a-f]{40}$/i);
+    console.log(
+      JSON.stringify({
+        walletSessionReused: true,
+        addressSuffix: wallet.address.slice(-4),
+      }),
+    );
+  }
+  // Local pause must not invoke global signout or affect the shared session.
+  await page.evaluate(() =>
+    window.tagclaw.invoke("wallet.pause", { paused: true }),
+  );
+  assert.equal(
+    (await page.evaluate(() => window.tagclaw.invoke("wallet.snapshot")))
+      .status,
+    "PAUSED",
+  );
+  await page.evaluate(() =>
+    window.tagclaw.invoke("wallet.pause", { paused: false }),
+  );
+  if (process.env.EXPECT_WALLET_CONNECTED === "1")
+    assert.equal(
+      (await page.evaluate(() => window.tagclaw.invoke("wallet.snapshot")))
+        .status,
+      "CONNECTED",
+    );
   await page.waitForTimeout(2500);
   const security = await application.evaluate(({ BrowserWindow }) => {
     const preferences =

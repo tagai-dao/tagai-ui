@@ -84,8 +84,18 @@ export const tools = definitions.map(([name, description, properties]) => ({
   strict: false,
 }));
 
+import { localCodex } from "./local-codex.mjs";
 export class Agent {
-  constructor({ store, invoke, emit, fetcher = fetch, getKey }) {
+  constructor({
+    store,
+    invoke,
+    emit,
+    fetcher = fetch,
+    getKey,
+    codexEnabled = false,
+    codex = localCodex,
+  }) {
+    Object.assign(this, { codexEnabled, codex });
     Object.assign(this, { store, invoke, emit, fetch: fetcher, getKey });
     this.runs = new Map();
   }
@@ -104,9 +114,12 @@ export class Agent {
     this.runs.set(id, controller);
     try {
       const config = this.store.get("settings", "main") || {};
-      const key = await this.getKey();
+      const local = config.provider === "codex";
+      if (local && !this.codexEnabled)
+        throw new Error("此版本未启用本机 Codex");
+      const key = local ? null : await this.getKey();
       signal.throwIfAborted();
-      if (!key) throw new Error("请在设置中添加模型 API Key");
+      if (!local && !key) throw new Error("请在设置中添加模型 API Key");
       let conversation = this.store.get("conversation", id) || {
         id,
         title: text.slice(0, 32),
@@ -119,6 +132,44 @@ export class Agent {
         .filter((m) => ["user", "assistant"].includes(m.role))
         .slice(-30)
         .map((m) => ({ role: m.role, content: m.text }));
+      if (local) {
+        const answer = await this.codex({
+          instructions,
+          tools,
+          input,
+          signal,
+          delta: (text) => this.emit({ type: "delta", id, text }),
+          invoke: async (name, args, toolSignal) => {
+            toolSignal.throwIfAborted();
+            if (!tools.some((t) => t.name === name))
+              throw new Error("未允许的工具");
+            this.emit({ type: "tool", id, name, status: "running" });
+            let result;
+            try {
+              result = await this.invoke(name, args, toolSignal, {
+                conversationId: id,
+              });
+            } catch (e) {
+              result = { error: e.message };
+            }
+            toolSignal.throwIfAborted();
+            const card = { role: "tool", name, result, at: Date.now() };
+            conversation.messages.push(card);
+            this.store.put("conversation", conversation);
+            this.emit({ type: "card", id, card });
+            return toolOutput(result);
+          },
+        });
+        signal.throwIfAborted();
+        if (!answer?.trim()) throw new Error("Codex 未返回文本");
+        conversation.messages.push({
+          role: "assistant",
+          text: answer,
+          at: Date.now(),
+        });
+        this.store.put("conversation", conversation);
+        return conversation;
+      }
       for (let round = 0; round < 8; round++) {
         signal.throwIfAborted();
         const response = await this.fetch(

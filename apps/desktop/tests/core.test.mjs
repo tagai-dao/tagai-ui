@@ -247,6 +247,39 @@ test("a preview created yesterday still reserves today’s budget when executed 
   assert.throws(() => orders.checkBudget("100"), /上限/);
   store.close();
 });
+test("invalidation during preflight prevents execute and cannot overwrite INVALIDATED", async () => {
+  const { store, orders } = setupOrders(() =>
+    assert.fail("invalidated preview must not execute"),
+  );
+  try {
+    const row = await orders.preview({ input: { token: target } });
+    const prepare = orders.prepare;
+    orders.prepare = async (...args) => {
+      orders.invalidatePreviews("wallet changed");
+      return prepare(...args);
+    };
+    await assert.rejects(orders.execute(row.id, row.fingerprint), /失效/);
+    assert.equal(store.get("order", row.id).status, "INVALIDATED");
+  } finally {
+    store.close();
+  }
+});
+test("invalidation during preview cannot resurrect a stale transaction card", async () => {
+  const { store, orders, wallet } = setupOrders();
+  try {
+    wallet.preview = async () => {
+      orders.invalidatePreviews("paused");
+      return { requestId: "fake-test-preview" };
+    };
+    await assert.rejects(
+      orders.preview({ input: { token: target } }),
+      /钱包状态/,
+    );
+    assert.equal(store.list("order").length, 0);
+  } finally {
+    store.close();
+  }
+});
 test("expiration during readiness checks prevents broadcasting", async () => {
   const { store, orders } = setupOrders(() =>
     assert.fail("expired quotes must not broadcast"),

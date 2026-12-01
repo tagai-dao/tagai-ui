@@ -36,7 +36,11 @@ const busy = ref(false),
   settingsOpen = ref(false),
   key = ref("");
 const model = ref("gpt-4.1-mini"),
+  provider = ref("api"),
   dailyBnb = ref("0.1"),
+  walletProxyMode = ref("auto"),
+  walletProxyUrl = ref(""),
+  walletRefreshing = ref(false),
   login = ref<any>(null),
   loginBusy = ref(false),
   actionBusy = ref(false);
@@ -74,6 +78,7 @@ const orderStatus = (status: string) =>
     BROADCASTED: "已广播，等待确认",
     CONFIRMED: "链上已确认",
     REVERTED: "链上交易失败",
+    INVALIDATED: "预览已失效，请重新准备",
   })[status] || status;
 const rows = computed(() =>
   Array.isArray(market.value.data)
@@ -157,6 +162,13 @@ async function reload() {
   dailyBnb.value = String(
     Number(next.settings.dailyWei || "100000000000000000") / 1e18,
   );
+  if (!settingsOpen.value) {
+    provider.value = next.codexEnabled
+      ? next.settings.provider || "api"
+      : "api";
+    walletProxyMode.value = next.settings.walletProxyMode || "auto";
+    walletProxyUrl.value = next.settings.walletProxyUrl || "";
+  }
 }
 let marketGeneration = 0,
   marketScope = "";
@@ -191,31 +203,45 @@ async function loadMarket(reset = true) {
   });
   if (generation === marketGeneration) marketBusy.value = false;
 }
-async function refreshWallet() {
+let walletGeneration = 0;
+let walletRefresh: Promise<boolean> | null = null;
+async function refreshWallet(): Promise<boolean> {
+  if (walletRefresh) return walletRefresh;
+  const generation = walletGeneration;
   const previous = address.value;
-  const result = await guarded(async () => {
-    wallet.value = await call("wallet.status");
-    if (wallet.value.status === "CONNECTED") {
-      const result = await call("wallet.address");
-      address.value =
-        result.addresses?.find(
-          (item: any) => String(item.binanceChainId) === "56",
-        )?.address || "";
-    } else {
-      address.value = "";
-      balance.value = null;
+  walletRefreshing.value = true;
+  walletRefresh = (async () => {
+    try {
+      const next = await call("wallet.snapshot");
+      if (generation !== walletGeneration) return false;
+      wallet.value = next;
+      address.value = next.address || "";
+      return next.status === "CONNECTED" && !!next.address;
+    } catch (e: any) {
+      if (generation === walletGeneration) {
+        wallet.value = { status: "UNAVAILABLE" };
+        address.value = "";
+        error.value = e.message;
+      }
+      return false;
+    } finally {
+      if (generation === walletGeneration && previous !== address.value) {
+        walletRevision++;
+        balance.value = null;
+        history.value = null;
+      }
+      walletRefreshing.value = false;
+      walletRefresh = null;
     }
-    return true;
-  });
-  if (result !== true) wallet.value = { status: "UNAVAILABLE" };
-  if (previous !== address.value || result !== true) {
-    walletRevision++;
-    balance.value = null;
-    history.value = null;
-  }
+  })();
+  return walletRefresh;
 }
 async function connect() {
+  if (loginBusy.value || walletRefreshing.value) return;
+  if (wallet.value.status === "PAUSED")
+    await call("wallet.pause", { paused: false });
   loginBusy.value = true;
+  const generation = ++walletGeneration;
   login.value = null;
   walletRevision++;
   address.value = "";
@@ -223,20 +249,58 @@ async function connect() {
   history.value = null;
   wallet.value = { status: "CONNECTING" };
   const connected = await guarded(async () => {
-    login.value = await call("wallet.signin");
+    const authentication = await call("wallet.signin");
+    if (generation !== walletGeneration) return false;
+    login.value = authentication;
     if (login.value.urlForWeb)
       await call("external.open", { url: login.value.urlForWeb });
     if (login.value.qrCodeId)
       await call("wallet.verify", { qrCodeId: login.value.qrCodeId });
-    await refreshWallet();
+    if (generation !== walletGeneration) return false;
+    const verified = await refreshWallet();
     login.value = null;
-    return true;
+    if (!verified)
+      throw new Error("尚未确认有效钱包会话，请刷新状态；不会自动重试登录。");
+    return verified;
   });
+  if (generation !== walletGeneration) return;
   if (connected !== true) {
     login.value = null;
     wallet.value = { status: "UNAVAILABLE" };
   }
   loginBusy.value = false;
+}
+async function cancelLogin() {
+  ++walletGeneration;
+  login.value = null;
+  await guarded(() => call("wallet.cancelLogin"));
+  loginBusy.value = false;
+  await walletRefresh;
+  await refreshWallet();
+}
+async function signoutWallet() {
+  const result = await guarded(() => call("wallet.signout"));
+  if (result === null) return;
+  ++walletGeneration;
+  login.value = null;
+  loginBusy.value = false;
+  await walletRefresh;
+  await refreshWallet();
+}
+async function pauseWallet() {
+  ++walletGeneration;
+  await guarded(() =>
+    call("wallet.pause", { paused: wallet.value.status !== "PAUSED" }),
+  );
+  login.value = null;
+  loginBusy.value = false;
+  await walletRefresh;
+  await refreshWallet();
+  await reload();
+}
+function refreshOnFocus() {
+  if (!document.hidden && !loginBusy.value && !actionBusy.value)
+    void refreshWallet();
 }
 async function navigate(value: string) {
   section.value = value;
@@ -270,7 +334,10 @@ async function newChat() {
 }
 async function send(text = prompt.value) {
   if (!text.trim() || busy.value) return;
-  if (!state.value.hasKey) {
+  if (
+    !(state.value.codexEnabled && state.value.settings.provider === "codex") &&
+    !state.value.hasKey
+  ) {
     settingsOpen.value = true;
     return;
   }
@@ -331,11 +398,19 @@ async function saveSettings() {
       BigInt(whole) * 10n ** 18n +
       BigInt(fraction.padEnd(18, "0"))
     ).toString();
-    await call("settings.save", { model: model.value, dailyWei });
-    if (key.value.trim()) await call("secret.save", { key: key.value.trim() });
+    await call("settings.save", {
+      model: model.value,
+      provider: provider.value,
+      dailyWei,
+      walletProxyMode: walletProxyMode.value,
+      walletProxyUrl: walletProxyUrl.value,
+    });
+    if (provider.value === "api" && key.value.trim())
+      await call("secret.save", { key: key.value.trim() });
     key.value = "";
     await reload();
     settingsOpen.value = false;
+    await refreshWallet();
   });
 }
 async function preview() {
@@ -392,6 +467,7 @@ onMounted(async () => {
     return;
   }
   unsubscribe = bridge.subscribe((event) => {
+    if (event.type === "resume") refreshOnFocus();
     if (event.type === "delta" && event.id === current.value)
       stream.value += event.text;
     if (event.type === "tool" && event.id === current.value)
@@ -411,7 +487,9 @@ onMounted(async () => {
   await guarded(reload);
   void loadMarket();
   void refreshWallet();
+  window.addEventListener("focus", refreshOnFocus);
   timer = setInterval(() => {
+    refreshOnFocus();
     if (
       !document.hidden &&
       !marketBusy.value &&
@@ -424,6 +502,7 @@ onMounted(async () => {
 onUnmounted(() => {
   unsubscribe();
   clearInterval(timer);
+  window.removeEventListener("focus", refreshOnFocus);
 });
 </script>
 
@@ -473,16 +552,25 @@ onUnmounted(() => {
               : "钱包未连接"
           }}
         </div>
-        <span>BSC · {{ wallet.status }}</span
-        ><button @click="loginBusy ? null : connect()" :disabled="loginBusy">
+        <span>BSC · {{ wallet.status }}</span>
+        <span v-if="wallet.sessionExpireTime"
+          >会话到期：{{ time(wallet.sessionExpireTime) }}</span
+        >
+        <button
+          @click="guarded(connect)"
+          :disabled="loginBusy || walletRefreshing"
+        >
           {{
             loginBusy
               ? "等待 Binance 确认…"
-              : address
-                ? "重新连接"
-                : "连接 Binance Wallet"
-          }}</button
-        ><button class="muted-button" @click="settingsOpen = true">
+              : walletRefreshing
+                ? "检查钱包会话…"
+                : address
+                  ? "刷新钱包状态"
+                  : wallet.status === "PAUSED"
+                    ? "恢复钱包使用"
+                    : "连接 Binance Wallet"
+          }}</button><button class="muted-button" @click="settingsOpen = true">
           ⚙ 模型与设置
         </button>
       </div>
@@ -493,7 +581,11 @@ onUnmounted(() => {
         <div class="top-actions">
           <span class="network"><i class="online"></i> BNB Chain</span
           ><span class="model-label">{{
-            state.hasKey ? state.settings.model : "未配置模型"
+            state.settings.provider === "codex"
+              ? "本机 Codex"
+              : state.hasKey
+                ? state.settings.model
+                : "未配置模型"
           }}</span
           ><button title="暂停所有任务和 AI 操作" @click="pauseAll">
             Ⅱ 全部暂停</button
@@ -503,7 +595,11 @@ onUnmounted(() => {
       <div v-if="error" class="error-banner" role="alert">
         {{ error }}<button @click="error = ''">×</button>
       </div>
-      <div v-if="login" class="notice">
+      <div v-if="loginBusy && !login" class="notice">
+        正在检查会话或准备登录… <button @click="cancelLogin">取消等待</button>
+      </div>
+      <div v-if="login?.qrCodeId" class="notice">
+        <button @click="cancelLogin">取消等待</button>
         请在 Binance App 确认配对码
         <strong>{{ login.pairingCode }}</strong>。<button
           v-if="login.urlForWeb"
@@ -530,7 +626,13 @@ onUnmounted(() => {
           </p>
           <div class="status-row">
             <span>◉ BSC</span
-            ><span>{{ state.hasKey ? "模型已就绪" : "自带模型 API" }}</span
+            ><span>{{
+              state.settings.provider === "codex"
+                ? "Codex 订阅"
+                : state.hasKey
+                  ? "模型已就绪"
+                  : "自带模型 API"
+            }}</span
             ><span>本地运行 · 交易需确认</span>
           </div>
           <div class="quick-grid">
@@ -638,9 +740,11 @@ onUnmounted(() => {
           ></textarea>
           <div class="composer-bottom">
             <span>{{
-              state.hasKey
-                ? "API Key 已加密保存在本机"
-                : "连接你的模型，开始对话"
+              state.settings.provider === "codex"
+                ? "使用本机 Codex 订阅"
+                : state.hasKey
+                  ? "API Key 已加密保存在本机"
+                  : "连接你的模型，开始对话"
             }}</span><button
               v-if="busy"
               @click="call('chat.cancel', { id: current })"
@@ -1193,10 +1297,21 @@ onUnmounted(() => {
           <h2>模型与设置</h2>
           <button @click="settingsOpen = false">×</button>
         </div>
-        <label>提供商<input value="OpenAI · Responses API" disabled /></label
-        ><label
+        <label
+          >提供商<select v-model="provider">
+            <option value="api">OpenAI · API Key</option>
+            <option v-if="state.codexEnabled" value="codex">
+              本机 Codex · ChatGPT 订阅
+            </option>
+          </select></label
+        >
+        <p v-if="provider === 'codex'" class="caption">
+          仅供本机非商业内测。保存时检查 Codex
+          登录状态；发送对话会使用订阅额度，不会切换到 API 计费。
+        </p>
+        <label v-if="provider === 'api'"
           >模型名称<input v-model="model" placeholder="gpt-4.1-mini" /></label
-        ><label
+        ><label v-if="provider === 'api'"
           >API Key<input
             v-model="key"
             type="password"
@@ -1214,6 +1329,39 @@ onUnmounted(() => {
         <p class="caption">
           这是本机原生币支出上限，不含代币支出或 Gas；钱包额度独立生效。
         </p>
+        <label
+          >钱包网络<select v-model="walletProxyMode">
+            <option value="auto">自动（环境变量 / 系统代理）</option>
+            <option value="manual">手动 HTTP(S) 代理</option>
+            <option value="direct">直接连接</option>
+          </select></label
+        >
+        <label v-if="walletProxyMode === 'manual'"
+          >代理地址<input
+            v-model="walletProxyUrl"
+            placeholder="http://127.0.0.1:7890"
+        /></label>
+        <p class="caption">
+          仅作用于官方钱包命令，不修改系统代理。保持 HTTPS 证书校验；不支持
+          SOCKS 或在此保存代理密码。
+        </p>
+        <button class="muted-button" @click="pauseWallet">
+          {{
+            wallet.status === "PAUSED"
+              ? "恢复 TagClaw 钱包使用"
+              : "仅暂停 TagClaw 钱包使用"
+          }}
+        </button>
+        <button
+          v-if="address || wallet.status === 'UNAVAILABLE'"
+          class="muted-button"
+          @click="signoutWallet"
+        >
+          退出本机共享 Binance 会话（影响其他 Agent）
+        </button>
+        <p class="caption">
+          关闭窗口后任务继续运行；⌘Q 退出应用。睡眠期间不执行监控。
+        </p>
         <div class="settings-actions">
           <button
             v-if="state.hasKey || state.keyStored"
@@ -1224,24 +1372,10 @@ onUnmounted(() => {
               })
             "
           >
-            删除密钥</button
-          ><button class="primary" @click="saveSettings">保存设置</button>
+            删除密钥
+          </button>
+          <button class="primary" @click="saveSettings">保存设置</button>
         </div>
-        <button
-          v-if="address || wallet.status === 'UNAVAILABLE'"
-          class="muted-button"
-          @click="
-            guarded(async () => {
-              await call('wallet.signout');
-              await refreshWallet();
-            })
-          "
-        >
-          断开当前 Agentic Wallet 会话
-        </button>
-        <p class="caption">
-          关闭窗口后任务继续运行；⌘Q 退出应用。睡眠期间不执行监控。
-        </p>
         <p class="down" v-if="error">{{ error }}</p>
       </section>
     </div>

@@ -1,44 +1,48 @@
-import { createRequire } from "node:module";
-import path from "node:path";
-import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { runJson, nodeExecutable, childEnvironment } from "./process.mjs";
-
-const require = createRequire(import.meta.url);
-export function walletBinary() {
-  // Resolve the bundled package, never execute a user/model-selected binary.
-  let directory = path.dirname(require.resolve("@binance/agentic-wallet"));
-  while (!fs.existsSync(path.join(directory, "package.json")))
-    directory = path.dirname(directory);
-  const pkg = JSON.parse(
-    fs.readFileSync(path.join(directory, "package.json"), "utf8"),
-  );
-  return path.resolve(
-    directory,
-    typeof pkg.bin === "string" ? pkg.bin : pkg.bin.baw,
-  );
-}
+import { runJson } from "./process.mjs";
+import { discoverWalletRuntime, proxyEnvironment } from "./wallet-runtime.mjs";
 export class Wallet {
-  constructor({ run = runJson, binary, executable = nodeExecutable() } = {}) {
+  constructor({
+    run = runJson,
+    binary,
+    executable = process.execPath,
+    entry = fileURLToPath(new URL("./wallet-entry.mjs", import.meta.url)),
+    resolve = discoverWalletRuntime,
+    getNetwork = async () => ({}),
+  } = {}) {
     this.run = run;
     this.binary = binary;
     this.executable = executable;
+    this.entry = entry;
+    this.resolve = resolve;
+    this.getNetwork = getNetwork;
+    this.disabled = false;
+    this.loginController = null;
     this.queue = Promise.resolve();
   }
   call(args, options) {
     const signal = options?.signal;
     if (signal?.aborted) return Promise.reject(new Error("钱包操作已取消"));
-    const operation = this.queue.then(() => {
+    const operation = this.queue.then(async () => {
       if (signal?.aborted) throw new Error("钱包操作已取消");
+      if (this.disabled)
+        throw new Error("TagClaw 钱包使用已暂停；其他应用的共享会话不受影响");
+      const runtime = this.binary
+        ? { executable: this.executable, binary: this.binary }
+        : await this.resolve();
+      const network = await this.getNetwork();
+      if (signal?.aborted || this.disabled) throw new Error("钱包操作已取消");
       return this.run(
-        this.executable,
-        [
-          fileURLToPath(new URL("./wallet-entry.mjs", import.meta.url)),
-          this.binary || walletBinary(),
-          ...args,
-          "--json",
-        ],
-        { env: childEnvironment(), ...options },
+        runtime.executable,
+        [this.entry, runtime.binary, ...args, "--json"],
+        {
+          ...options,
+          env: proxyEnvironment(
+            process.env,
+            network.settings,
+            network.systemProxy,
+          ),
+        },
       );
     });
     this.queue = operation.catch(() => {});
@@ -59,6 +63,7 @@ export class Wallet {
     });
   }
   status(options) {
+    if (this.disabled) return Promise.resolve({ status: "PAUSED" });
     return this.call(["wallet", "status"], options);
   }
   address(options) {
@@ -86,17 +91,41 @@ export class Wallet {
   lock() {
     return this.call(["wallet", "tx-lock", "--binanceChainId", "56"]);
   }
-  signin() {
-    return this.call(["auth", "signin"]);
+  async signin() {
+    this.cancelLogin();
+    const controller = (this.loginController = new AbortController());
+    const state = await this.status({ signal: controller.signal });
+    if (state.status === "CONNECTED") return { status: "ALREADY_CONNECTED" };
+    if (state.status !== "UNCONNECTED")
+      throw new Error(`钱包状态 ${state.status}，请稍后刷新，不会自动重新登录`);
+    try {
+      return await this.call(["auth", "signin"], { signal: controller.signal });
+    } catch (error) {
+      if (
+        /ALREADY_CONNECTED|already connected/i.test(error.message) &&
+        (await this.status({ signal: controller.signal })).status ===
+          "CONNECTED"
+      )
+        return { status: "ALREADY_CONNECTED" };
+      throw error;
+    }
+  }
+  cancelLogin() {
+    this.loginController?.abort();
+    this.loginController = null;
   }
   verify(id) {
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id))
       throw new Error("无效登录请求");
+    if (!this.loginController || this.loginController.signal.aborted)
+      throw new Error("登录等待已取消，请重新检查钱包状态");
     return this.call(["auth", "verify", "--qrCodeId", id], {
       timeoutMs: 310000,
+      signal: this.loginController?.signal,
     });
   }
   signout() {
+    this.cancelLogin();
     return this.call(["auth", "signout"]);
   }
   preview(tx, options) {

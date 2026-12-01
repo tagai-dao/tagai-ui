@@ -1,7 +1,16 @@
 import { pathToFileURL } from "node:url";
-// Commander treats Electron Node-mode as a packaged GUI by default and drops
-// only one argv item. This child is a CLI: explicitly use the Node convention.
-const binary = process.argv[2];
-process.argv = [process.argv[0], binary, ...process.argv.slice(3)];
-process.defaultApp = true;
-await import(pathToFileURL(binary).href);
+import { createECDH } from "node:crypto";
+import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+if (process.versions.electron)
+  throw new Error("Wallet requires standard Node.js, not Electron");
+createECDH("secp256k1").generateKeys();
+setGlobalDispatcher(new EnvHttpProxyAgent());
+const [binary, ...args] = process.argv.slice(2);
+if (binary === "--probe") {
+  console.log(
+    JSON.stringify({ node: process.versions.node, curve: "secp256k1" }),
+  );
+} else {
+  process.argv = [process.execPath, binary, ...args];
+  await import(pathToFileURL(binary).href);
+}

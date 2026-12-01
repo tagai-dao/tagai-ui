@@ -22,6 +22,7 @@ export class Orders {
     this.busy = false;
     this.publication = publication;
     this.publishing = new Map();
+    this.previewRevision = 0;
   }
   async identity(options) {
     const status = await this.wallet.status(options);
@@ -29,9 +30,18 @@ export class Orders {
       throw new Error("请先连接 Binance Agentic Wallet");
     return bscAddress(await this.wallet.address(options));
   }
+  invalidatePreviews(reason) {
+    this.previewRevision++;
+    for (const row of this.store.list("order")) {
+      if (row.status !== "PREVIEW") continue;
+      this.store.put("order", { ...row, status: "INVALIDATED", error: reason });
+    }
+    this.emit({ type: "order" });
+  }
   async preview(intent, options = {}) {
     if (this.busy) throw new Error("已有钱包操作正在进行");
     this.busy = true;
+    const revision = this.previewRevision;
     try {
       if (
         (intent.operation || "trade") === "trade" &&
@@ -87,6 +97,8 @@ export class Orders {
       const preview = await this.wallet.preview(payload.transaction, options);
       options.signal?.throwIfAborted();
       if (!preview.requestId) throw new Error("钱包未返回可执行预览");
+      if (revision !== this.previewRevision)
+        throw new Error("钱包状态已改变，请重新预览");
       const row = this.save({
         id: randomUUID(),
         conversationId: intent.conversationId,
@@ -162,6 +174,8 @@ export class Orders {
       )
         throw new Error("请先核实其他待处理订单");
       // Persist before execute. A crash/timeout must never become permission to retry.
+      if (this.store.get("order", id)?.status !== "PREVIEW")
+        throw new Error("钱包状态已改变，预览已失效");
       row = this.save({ ...row, status: "EXECUTING", executedAt: Date.now() });
       const result = await this.wallet.execute(row.preview.requestId);
       row = this.save({

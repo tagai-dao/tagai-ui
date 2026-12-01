@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Store } from "./store.mjs";
 import { TagAI } from "./api.mjs";
-import { Wallet } from "./wallet.mjs";
+import { Wallet, bscAddress } from "./wallet.mjs";
+import { validateProxySettings } from "./wallet-runtime.mjs";
 import { createProtocol } from "./protocol.mjs";
 import { Orders } from "./orders.mjs";
 import { Agent } from "./model.mjs";
@@ -12,7 +13,16 @@ export class Service {
   constructor(directory, emit = () => {}, dependencies = {}) {
     this.store = new Store(`${directory}/desktop.sqlite`);
     this.api = dependencies.api || new TagAI();
-    this.wallet = dependencies.wallet || new Wallet();
+    this.wallet =
+      dependencies.wallet ||
+      new Wallet({
+        getNetwork: async () => ({
+          settings: this.store.get("settings", "main") || {},
+        }),
+      });
+    this.wallet.disabled =
+      this.store.get("settings", "main")?.walletPaused === true;
+    this.walletIdentity = null;
     this.protocol =
       dependencies.protocol ||
       createProtocol({ createWallet: () => this.wallet });
@@ -22,6 +32,8 @@ export class Service {
     this.orders.recover();
     this.tasks = new Tasks(this.store, this.api, emit);
     this.agent = new Agent({
+      codexEnabled: dependencies.codexEnabled === true,
+      codex: dependencies.codex,
       store: this.store,
       emit,
       getKey: async () => this.key,
@@ -117,6 +129,7 @@ export class Service {
           paper: this.store.list("paper"),
           orders: this.orders.list(),
           hasKey: !!this.key,
+          codexEnabled: this.agent.codexEnabled,
           usage: this.store.list("usage").slice(0, 50),
         };
       case "settings.save": {
@@ -124,10 +137,31 @@ export class Service {
           throw new Error("请输入有效模型名称");
         if (!/^\d{1,30}$/.test(p.dailyWei || ""))
           throw new Error("每日 BNB 预算必须为原始整数 wei");
+        const previous = this.store.get("settings", "main") || {};
+        const provider = p.provider ?? previous.provider ?? "api";
+        if (!["api", "codex"].includes(provider))
+          throw new Error("未知模型提供商");
+        if (provider === "codex") {
+          if (!this.agent.codexEnabled)
+            throw new Error("此版本未启用本机 Codex");
+          await this.agent.codex({
+            statusOnly: true,
+            signal: AbortSignal.timeout(15000),
+          });
+        }
+        const proxy = validateProxySettings({ ...previous, ...p });
+        if (
+          proxy.walletProxyMode !== previous.walletProxyMode ||
+          proxy.walletProxyUrl !== previous.walletProxyUrl
+        )
+          this.orders.invalidatePreviews("钱包网络设置已变更，请重新预览");
         return this.store.put("settings", {
+          ...previous,
           id: "main",
           model: p.model,
+          provider,
           dailyWei: p.dailyWei,
+          ...proxy,
         });
       }
       case "market":
@@ -166,6 +200,45 @@ export class Service {
         return true;
       case "wallet.status":
         return this.wallet.status();
+      case "wallet.snapshot": {
+        const status = await this.wallet.status();
+        const address =
+          status.status === "CONNECTED"
+            ? bscAddress(await this.wallet.address())
+            : "";
+        const settings =
+          status.status === "CONNECTED" ? await this.wallet.settings() : {};
+        if (this.wallet.disabled) return { status: "PAUSED", address: "" };
+        const identity = address.toLowerCase();
+        if (this.walletIdentity !== null && this.walletIdentity !== identity)
+          this.orders.invalidatePreviews(
+            "钱包身份或连接状态已改变，请重新预览",
+          );
+        this.walletIdentity = identity;
+        return {
+          ...status,
+          address,
+          sessionExpireTime: settings.sessionExpireTime,
+          devMode: settings.devMode,
+        };
+      }
+      case "wallet.cancelLogin":
+        this.wallet.cancelLogin();
+        return true;
+      case "wallet.pause": {
+        if (typeof p.paused !== "boolean") throw new Error("无效钱包暂停状态");
+        this.wallet.cancelLogin();
+        this.wallet.disabled = p.paused;
+        this.orders.invalidatePreviews(
+          "TagClaw 钱包使用状态已变更，请重新预览",
+        );
+        this.store.put("settings", {
+          ...(this.store.get("settings", "main") || { model: "gpt-4.1-mini" }),
+          id: "main",
+          walletPaused: p.paused,
+        });
+        return true;
+      }
       case "wallet.address":
         return this.wallet.address();
       case "wallet.balance":
@@ -179,6 +252,7 @@ export class Service {
       case "wallet.verify":
         return this.wallet.verify(p.qrCodeId);
       case "wallet.signout":
+        this.orders.invalidatePreviews("钱包会话已退出，请重新预览");
         return this.wallet.signout();
       case "order.preview":
         return this.orders.preview(p);
