@@ -8,6 +8,7 @@ import { Orders } from "./orders.mjs";
 import { Agent } from "./model.mjs";
 import { Tasks } from "./tasks.mjs";
 import { readFileSync } from "node:fs";
+import { loadContent } from "./content.mjs";
 
 export class Service {
   constructor(directory, emit = () => {}, dependencies = {}) {
@@ -25,7 +26,10 @@ export class Service {
     this.walletIdentity = null;
     this.protocol =
       dependencies.protocol ||
-      createProtocol({ createWallet: () => this.wallet });
+      createProtocol({
+        createWallet: () => this.wallet,
+        getNetwork: () => this.wallet.getNetwork?.("protocol") || {},
+      });
     this.key = "";
     this.emit = emit;
     this.orders = new Orders(this.store, this.wallet, this.protocol, emit);
@@ -101,6 +105,11 @@ export class Service {
         return read("price", { token: input.token });
       case "public_data":
         return read("api", { ...input.input, resource: input.resource });
+      case "tagai_content":
+        return loadContent(
+          { get: (resource, params) => this.api.get(resource, params, signal) },
+          { ...input.input, module: input.module },
+        );
       case "wallet_balance":
         return this.wallet.balance({ signal });
       case "prepare_operation":
@@ -120,7 +129,9 @@ export class Service {
   async invoke(method, p = {}) {
     switch (method) {
       case "bootstrap":
+        this.orders.expirePreviews();
         return {
+          orderEvents: this.store.list("order_event"),
           settings: this.store.get("settings", "main") || {
             model: "gpt-4.1-mini",
           },
@@ -173,6 +184,8 @@ export class Service {
           pages: Number(p.page) || 0,
           catalogId: p.catalogId,
         });
+      case "content":
+        return loadContent(this.api, p);
       case "feed":
         return this.api.get("feed", {
           limit: 30,
@@ -230,7 +243,7 @@ export class Service {
         this.wallet.cancelLogin();
         this.wallet.disabled = p.paused;
         this.orders.invalidatePreviews(
-          "TagClaw 钱包使用状态已变更，请重新预览",
+          "Desktop 使用 Binance 钱包的状态已变更，请重新预览",
         );
         this.store.put("settings", {
           ...(this.store.get("settings", "main") || { model: "gpt-4.1-mini" }),

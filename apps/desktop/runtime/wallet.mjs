@@ -26,7 +26,7 @@ export class Wallet {
     const operation = this.queue.then(async () => {
       if (signal?.aborted) throw new Error("钱包操作已取消");
       if (this.disabled)
-        throw new Error("TagClaw 钱包使用已暂停；其他应用的共享会话不受影响");
+        throw new Error("Desktop 已暂停使用 Binance 钱包；其他应用的共享会话不受影响");
       const runtime = this.binary
         ? { executable: this.executable, binary: this.binary }
         : await this.resolve();

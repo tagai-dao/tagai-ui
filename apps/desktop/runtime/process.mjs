@@ -63,6 +63,14 @@ export function runJson(
     });
     child.on("close", (code) => {
       if (finished) return;
+      if (code !== 0 && !stdout.trim()) {
+        finish(
+          new Error(
+            `工具执行失败 (${code})：${stderr.trim().split("\n")[0]?.slice(0, 700) || "子进程未返回结果"}`,
+          ),
+        );
+        return;
+      }
       try {
         const result = JSON.parse(stdout);
         if (code !== 0 || result.success === false || result.error)

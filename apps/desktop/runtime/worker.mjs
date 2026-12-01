@@ -6,7 +6,10 @@ let service;
 const networkRequests = new Map();
 const post = (value) => process.parentPort.postMessage(value);
 import { localCodex } from "./local-codex.mjs";
-import { proxyEnvironment } from "./wallet-runtime.mjs";
+import { proxyEnvironment, discoverWalletRuntime } from "./wallet-runtime.mjs";
+import { walletInstaller } from "./wallet-install.mjs";
+import path from "node:path";
+let installWallet;
 function systemProxy(target = "wallet") {
   return new Promise((resolve, reject) => {
     const id = randomUUID();
@@ -33,9 +36,12 @@ process.parentPort.on("message", async (event) => {
     }
     if (message.type === "init") {
       configureExecutable(message.executable);
+      const managedDirectory = path.join(message.directory, "wallet-component");
+      installWallet = walletInstaller(managedDirectory);
       const wallet = new Wallet({
+        resolve: () => discoverWalletRuntime({ managedDirectory }),
         entry: message.walletEntry,
-        getNetwork: async () => {
+        getNetwork: async (target = "wallet") => {
           const settings = service.store.get("settings", "main") || {};
           const hasEnvProxy = [
             "http_proxy",
@@ -51,7 +57,7 @@ process.parentPort.on("message", async (event) => {
               (!settings.walletProxyMode ||
                 settings.walletProxyMode === "auto") &&
               !hasEnvProxy
-                ? await systemProxy()
+                ? await systemProxy(target)
                 : "DIRECT",
           };
         },
@@ -87,7 +93,10 @@ process.parentPort.on("message", async (event) => {
       post({ id: message.id, result: true });
       return;
     }
-    const result = await service.invoke(message.method, message.params);
+    const result =
+      message.method === "wallet.install"
+        ? await installWallet()
+        : await service.invoke(message.method, message.params);
     post({ id: message.id, result });
   } catch (error) {
     post({

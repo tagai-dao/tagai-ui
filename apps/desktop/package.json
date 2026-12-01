@@ -17,6 +17,7 @@
     "test": "node --test tests/*.test.mjs",
     "test:electron": "node tests/electron-smoke.mjs",
     "test:wallet-ui": "node tests/electron-wallet-session.mjs",
+    "test:content-ui": "node tests/electron-content.mjs",
     "test:soak": "node tests/soak.mjs",
     "package:dir": "npm run build && electron-builder --dir --mac --arm64",
     "package:local-codex": "npm run build && electron-builder --dir --mac --arm64 --config.directories.output=release/local-codex --config.extraMetadata.tagclawLocalCodex=true",

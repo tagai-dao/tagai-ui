@@ -5,6 +5,19 @@ const resources = {
   search: "/community/search",
   bnb: "/tiptag/getETHPrice",
   feed: "/tagclaw/world/feed",
+  baskets: "/basket/list",
+  basketDetail: (params) => {
+    if (!/^0x[0-9a-f]{40}$/i.test(params.address || ""))
+      throw new Error("无效篮子地址");
+    return `/basket/${params.address}`;
+  },
+  stocks: "/community/getImportedCommunityInfo",
+  homeNew: "/tweets/byTime",
+  homeTrending: "/tweets/byTrending",
+  homeTrades: "/community/tradeFeed",
+  ipshares: "/ipshare/list",
+  pnl: "/pnl/leaderboard",
+  rewards: "/rewards/leaderboard",
 };
 export class TagAI {
   constructor(fetcher = fetch) {
@@ -12,8 +25,13 @@ export class TagAI {
     this.cache = new Map();
   }
   async get(resource, params = {}, signal) {
-    if (!resources[resource]) throw new Error("未支持的数据接口");
-    const url = new URL(resources[resource], BASE);
+    if (!Object.hasOwn(resources, resource))
+      throw new Error("未支持的数据接口");
+    const resourcePath =
+      typeof resources[resource] === "function"
+        ? resources[resource](params)
+        : resources[resource];
+    const url = new URL(resourcePath, BASE);
     for (const [key, value] of Object.entries(params))
       if (value != null) url.searchParams.set(key, String(value));
     const key = url.toString(),
@@ -33,7 +51,7 @@ export class TagAI {
       if (data?.success === false || (data?.c != null && data.c !== 0))
         throw new Error(data.message || data.m || "数据请求失败");
       if (data?.c === 0) data = data.d;
-      if (["catalog", "search", "detail"].includes(resource)) {
+      if (["catalog", "search", "detail", "stocks"].includes(resource)) {
         let usd;
         try {
           const quote = await this.get("bnb", {}, signal);

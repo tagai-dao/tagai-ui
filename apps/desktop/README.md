@@ -4,7 +4,7 @@
 
 ## 本地开发
 
-需要 macOS、普通 Node >=22.13、npm，以及网络访问 npm / Electron 下载站。钱包另需本机官方 `@binance/agentic-wallet` CLI（>=1.12、<2）；缺失时由用户运行 `npm install -g @binance/agentic-wallet`，应用不自动安装或升级。进入本目录运行，不能在主站目录安装这些依赖。
+需要 macOS、普通 Node >=22.13、npm，以及网络访问 npm / Electron 下载站。钱包优先复用可用的官方 CLI / 会话；缺少 CLI 时，点击“安装官方钱包组件并登录”，应用从官方 npm registry 下载固定的 `@binance/agentic-wallet@1.12.1` 到用户数据目录 `wallet-component`，然后继续官方配对登录。不会全局安装或后台自动升级；安装失败可以重试。进入本目录运行，不能在主站目录安装这些依赖。
 
 ```sh
 npm ci
@@ -26,13 +26,23 @@ npm run package:mac
 
 ## 使用
 
-本机非商业内测可用 `npm run package:local-codex` 生成独立的 `release/local-codex/mac-arm64/TagClaw.app`。在“模型与设置 → 提供商”选择“本机 Codex · ChatGPT 订阅”，保存后发消息。需要本机已安装并以 ChatGPT 登录的 Codex CLI（已测试 0.144.1）。TagClaw 不读取登录文件，不共享 Codex 对话历史，不自动登录、注销、安装或更新，也不在额度耗尽时切换到付费 API。API Key 模式保持独立。
+本机非商业内测可用 `npm run package:local-codex` 生成独立的 `release/local-codex/mac-arm64/TagClaw.app`。在“模型与设置 → 提供商”选择“本机 Codex · ChatGPT 订阅”，保存后发消息。自动发现 PATH 中的 CLI 及 ChatGPT / Codex Desktop 自带的运行程序，通过官方接口检查现有 ChatGPT 登录。TagClaw 不读取登录文件，不共享 Codex 对话历史，不自动登录、注销、安装或更新，也不在额度耗尽时切换到付费 API。API Key 模式保持独立。
+
+订阅模式启用 Codex 动态工具所需的 `code_mode_host`，工具即时加载；Shell、外部 MCP、插件和交易执行工具仍禁用。关闭宿主会出现“能聊天但不能调用钱包”的情况。2026-12-01 已实测真实订阅模型 → `wallet_balance` → 官方钱包 CLI 查询闭环，返回 6 项持仓，无工具错误；此验证不代表实盘交易验收。
+
+钱包连接使用独立配对弹窗展示配对码、官方链接和操作步骤；“稍后”收起弹窗但保留等待，可从侧栏重新打开。聊天中用户消息靠右，AI 和工具结果靠左。
 
 此适配器使用本机 stdio app-server、临时会话和应用自己的工具列表；禁止 shell、外部 MCP、插件和环境访问。钱包交易执行不作为模型工具。默认发行包不启用本机订阅；不能将其部署为商业或托管服务。独立的“使用 ChatGPT 登录”需按发行方式另行接入，不是本机 CLI 会话复用。参考：[官方 App Server 认证边界](https://learn.chatgpt.com/docs/app-server#auth-endpoints)、[官方订阅授权流程](https://developers.openai.com/siwc/token-sharing-open-source)。
 
 验证打包后的实联：设置 `TAGCLAW_EXECUTABLE` 为上述包的 `Contents/MacOS/TagClaw`，运行 `node tests/electron-local-codex.mjs`。此项测试使用独立应用数据目录、模拟 Finder 环境和真实订阅额度，仅请求内置协议文档，不进行交易。
 
 1. 无需登录即可浏览 TagCoin 榜单（All / Launch / Import / Meme ETF；Trending / Mkt Cap / New）、搜索、查看数据时间和 Agent 动态。
+
+市场中栏与右侧分别有 TagCoin / on-chain ETF / bStocks 标签，独立保留当前分类。ETF 读取 TagAI `/basket/list` 的篮子、配置、NAV/AUM 和估值时间；bStocks 使用 `/community/getImportedCommunityInfo` 与主站同一份审核合约名单分类，不按同名 ticker 猜测。名单快照在 `runtime/bstock-addresses.json`，一致性测试会在主站名单更新时提示同步。缺失价格显示未知，API 返回的原生币价格仅在有有效 BNB/USD 参考价时换算。
+
+Feed 使用 Home 的 `/tweets/byTime`、`/tweets/byTrending` 及 `/community/tradeFeed`，New 合并帖子和交易按时间排序，Trending 保留服务端排名。支持 FOMO / GMGN / Pump 来源过滤。IPShare 显示 BUIDLer 的 IPShare、PnL、Earn 公共列表及周期／奖励类型筛选；帖子、篮子与用户详情可在 TagAI 打开。所有列表支持分页、同查询缓存和明确的错误状态。模型通过只读 `tagai_content` 工具查询这些模块；新页面不引入其他钱包，也不将浏览或分析当作交易授权。
+
+`npm run test:content-ui` 验证中栏／侧栏隔离、过期响应丢弃、分页和新增导航。
 2. 在设置中填写自己的 OpenAI API Key 和模型名称。首版为 Responses API；其他提供商适配器属于后续版本。Key 通过 Electron safeStorage 使用 macOS Keychain 加密到用户目录，不提供给模型或渲染进程，不上传 TagAI。模型会收到用户对话和所调用工具的数据。
 3. “连接 Binance Wallet”使用官方 CLI 返回的原始配对码和登录链接；用户在 Binance App 确认。等待 verify 结束并检查真实钱包状态。没有钱包/网络时展示错误，不创建假的账户或余额。
 4. 用对话查询、读取协议说明、准备交易。高级协议面板也可输入 SKILL 格式参数。金额为原始整数单位；默认交易示例为 0.001 BNB，滑点 2%，不是自动采用的投资配置。
@@ -42,6 +52,8 @@ npm run package:mac
 发行时需提供 HTTPS logo URL、描述及可选链接；没有本地图片上传器。创建回执确认并核对创建人、tick、预计地址和原哈希后，自动注册 Token 元数据。注册失败会显示“链上已确认，资料发布待完成”，只用原哈希重试注册，不能重新发行。交易状态卡在原对话中持续更新，不会在广播后消失。
 
 AI 可以读取当前对话的操作账本并核实回执，依据原始意图继续授权后的下一步；发行 salt 会随原始意图保存。资产页也提供“准备下一步（重新报价）”。这些操作只生成新预览，不自动执行，也不会把其他对话的旧操作当作本次指令。
+
+交易卡按创建时间与聊天消息合并显示，不按状态更新时间移动位置。预览到期由后台持久化为 EXPIRED，前端每秒检查有效期并隐藏执行按钮；已经提交但结果未知的 UNKNOWN 订单不能被过期清除。链上确认／回滚、预览过期和未知执行结果生成独立持久化的交易状态消息，带订单关联且幂等；启动时补齐历史状态反馈。模型后续对话也会收到这些状态事件。用户正在查看历史时不会强制滚到底部。
 
 ## 交易与钱包边界
 
@@ -64,6 +76,10 @@ AI 可以读取当前对话的操作账本并核实回执，依据原始意图�
 关闭窗口隐藏应用，菜单“显示 TagClaw”可恢复；⌘Q 真正退出。任务不依赖页面定时器。Mac 睡眠/关机/退出期间不运行；唤醒后按当前状态重新检查，不补执行错过的交易。界面崩溃与运行进程异常必须显示错误，未知订单仍保留。
 
 数据服务失败优先显示同查询缓存并标记 stale，不能把 New 缓存用于 Trending。BNB→USD 只有获得有效参考价时才换算；缺失 USD 不显示假零、不触发任务。列表分页保留 catalogId；失效快照需从第一页刷新。
+
+链上查询、协议准备、回执和手动哈希核实统一走代理感知的协议辅助进程。RPC 使用 ethers 自定义 HTTP transport 与 Undici dispatcher，遵循钱包代理设置和系统 RPC 代理；不使用 JSON-RPC 数组，合约批量读取保持固定区块 Multicall。子进程失败保留 stderr 的真实首行错误，不将空 stdout 误报为 JSON 解析失败。钱包 Developer Mode 到期时间支持官方 ISO 日期以及秒／毫秒时间戳，无效或已过期仍拒绝。
+
+交易工具支持 `input.amountDecimal`（普通十进制字符串），买入按 BNB 18 位、卖出按链上实际 decimals 使用整数算法换算；与原始 `amount` 二选一，超出精度拒绝，绝不静默舍入。2026-12-01 真实 Codex → 协议说明 → 钱包余额 → AIPRO V15 链上详情 → Binance `v15-curve-sell` 预览已通过，测试数量 176373.444877、滑点 500 bps。测试未签名、未广播，不代表实盘成交验收。
 
 ## 验证与发布门槛
 

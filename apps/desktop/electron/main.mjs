@@ -15,6 +15,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { validateExternalLink } from "./external-links.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url)),
   pending = new Map();
@@ -33,6 +34,7 @@ const methods = new Set([
   "bootstrap",
   "settings.save",
   "market",
+  "content",
   "feed",
   "search",
   "detail",
@@ -40,6 +42,7 @@ const methods = new Set([
   "chat",
   "chat.cancel",
   "wallet.status",
+  "wallet.install",
   "wallet.address",
   "wallet.balance",
   "wallet.history",
@@ -134,7 +137,9 @@ function startWorker(key) {
           .resolveProxy(
             message.target === "codex"
               ? "https://chatgpt.com"
-              : "https://www.binance.com",
+              : message.target === "protocol"
+                ? "https://bsc-dataseed2.binance.org"
+                : "https://www.binance.com",
           )
           .then(
             (proxy) =>
@@ -271,18 +276,7 @@ else {
         )
           throw new Error("无效请求");
         if (method === "external.open") {
-          const url = new URL(params.url);
-          if (
-            url.protocol !== "https:" ||
-            ![
-              "tagai.fun",
-              "www.binance.com",
-              "web3.binance.com",
-              "bscscan.com",
-            ].includes(url.hostname)
-          )
-            throw new Error("不允许的外部链接");
-          return shell.openExternal(params.url);
+          return shell.openExternal(validateExternalLink(params.url));
         }
         await ready;
         if (method === "secret.save") {

@@ -95,7 +95,7 @@ try {
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
-  await page.getByRole("button", { name: "仅暂停 TagClaw 钱包使用" }).click();
+  await page.getByRole("button", { name: "仅暂停 Desktop 使用 Binance 钱包" }).click();
   await application.evaluate(() => {
     globalThis.__walletTest.delay = false;
     globalThis.__walletTest.release?.();
@@ -117,9 +117,9 @@ try {
   await page
     .getByRole("button", { name: "连接 Binance Wallet", exact: true })
     .click();
-  await page.getByRole("button", { name: "取消等待" }).click();
+  await page.getByRole("button", { name: "取消本次登录" }).click();
   await page.waitForFunction(
-    () => !document.querySelector(".notice")?.textContent.includes("123456"),
+    () => !document.querySelector(".wallet-login .pairing-code"),
   );
   await page.waitForFunction(() =>
     document.querySelector(".wallet-box")?.textContent.includes("UNCONNECTED"),

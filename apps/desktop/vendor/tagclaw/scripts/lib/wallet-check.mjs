@@ -5,6 +5,13 @@ const address = value => typeof value === 'string' && /^0x[0-9a-f]{40}$/i.test(v
 const install = `npm install -g @binance/agentic-wallet@${REQUIRED_BAW_VERSION}`
 const settingsAction = 'Open Binance App → Agentic Wallet management → Settings, review the setting, then rerun wallet-check.'
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+const timestamp = value => {
+  if (value == null || value === '') return null
+  const numeric = Number(value)
+  if (Number.isFinite(numeric) && numeric > 0) return numeric > 1e12 ? numeric / 1000 : numeric
+  const parsed = typeof value === 'string' ? Date.parse(value) / 1000 : NaN
+  return Number.isFinite(parsed) ? parsed : null
+}
 
 // The caller passes only the fixed read commands below. Never expose raw CLI
 // output, stderr or credentials in a preflight result.
@@ -71,16 +78,16 @@ export async function walletCheck(input = {}, { run = runBaw, now = () => Date.n
   }
   const settings = await read('SETTINGS', ['wallet', 'settings'])
   if (settings) {
-    const expires = typeof settings.sessionExpireTime === 'string' ? Date.parse(settings.sessionExpireTime) / 1000 : NaN
+    const expires = timestamp(settings.sessionExpireTime)
     checks.session = { expiresAt: Number.isFinite(expires) ? expires : null, active: expires > now() }
     if (!(expires > now())) issue('SESSION_EXPIRED_OR_UNKNOWN', 'Reconnect through the official Binance wallet flow and recheck status/settings.')
     const dev = settings.devMode || {}, limit = number(dev.dailyLimit), used = number(settings.developerModeQuotaUsed)
     const remaining = limit != null && used != null ? Math.max(0, limit - used) : null
-    checks.developerMode = { enabled: dev.enabled === true, expiresAt: number(dev.expiresAt),
+    checks.developerMode = { enabled: dev.enabled === true, expiresAt: timestamp(dev.expiresAt),
       balanceExceeded: typeof dev.balanceExceeded === 'boolean' ? dev.balanceExceeded : null,
       dailyLimitUsd: limit, usedUsd: used, remainingUsd: remaining }
     if (dev.enabled !== true) issue('DEVELOPER_MODE_DISABLED', settingsAction)
-    else if (!(number(dev.expiresAt) > now())) issue('DEVELOPER_MODE_EXPIRED_OR_UNKNOWN', settingsAction)
+    else if (!(timestamp(dev.expiresAt) > now())) issue('DEVELOPER_MODE_EXPIRED_OR_UNKNOWN', settingsAction)
     if (dev.balanceExceeded === true) issue('DEVELOPER_BALANCE_CAP_EXCEEDED', settingsAction)
     if (remaining == null || remaining <= 0) issue('DEVELOPER_QUOTA_UNAVAILABLE', 'Check Developer Mode quota in Binance App. Limits are USD, not BNB/wei; preview validates the actual transaction value.')
     checks.tokenPolicy = { tradeAllTokens: typeof settings.tradeAllTokens === 'boolean' ? settings.tradeAllTokens : null }
