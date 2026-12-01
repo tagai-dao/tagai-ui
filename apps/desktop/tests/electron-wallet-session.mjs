@@ -95,7 +95,7 @@ try {
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
-  await page.getByRole("button", { name: "仅暂停 TagClaw 钱包使用" }).click();
+  await page.getByRole("button", { name: "仅暂停 Desktop 使用 Binance 钱包" }).click();
   await application.evaluate(() => {
     globalThis.__walletTest.delay = false;
     globalThis.__walletTest.release?.();

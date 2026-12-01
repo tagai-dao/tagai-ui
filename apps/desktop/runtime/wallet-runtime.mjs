@@ -163,8 +163,16 @@ export async function discoverWalletRuntime({
   env = process.env,
   directories = runtimeDirectories(env),
   run = runJson,
+  managedDirectory,
+  nodeOnly = false,
 } = {}) {
   let executable, wallet;
+  if (managedDirectory)
+    try {
+      wallet = officialWalletBinary(
+        path.join(managedDirectory, "node_modules/.bin/baw"),
+      );
+    } catch {}
   for (const directory of directories) {
     if (!wallet)
       try {
@@ -180,11 +188,11 @@ export async function discoverWalletRuntime({
         });
         executable = node;
       } catch {}
-    if (executable && wallet) return { executable, ...wallet };
+    if (executable && (wallet || nodeOnly)) return { executable, ...wallet };
   }
   throw new Error(
     !executable
       ? "未找到支持 secp256k1 的普通 Node.js（需 >=22.13）。请安装 Node.js 后重启 TagClaw；不会使用 Electron 执行钱包。"
-      : "未找到官方 Binance Agentic Wallet CLI（需 >=1.12、<2）。请在终端安装 npm install -g @binance/agentic-wallet 后重启 TagClaw。",
+      : "未找到官方 Binance Agentic Wallet CLI（需 >=1.12、<2）。请点击“安装官方钱包组件并登录”，无需终端安装或重启。",
   );
 }

@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { walletPayload } from "../vendor/tagclaw/scripts/lib/wallet-payload.mjs";
 import { bscAddress } from "./wallet.mjs";
-import { JsonRpcProvider } from "ethers";
+import { parseUnits } from "ethers";
 import { creationMetadata, Publication } from "./publication.mjs";
 
 const unresolved = new Set([
@@ -39,6 +39,7 @@ export class Orders {
     this.emit({ type: "order" });
   }
   async preview(intent, options = {}) {
+    this.expirePreviews();
     if (this.busy) throw new Error("已有钱包操作正在进行");
     this.busy = true;
     const revision = this.previewRevision;
@@ -64,6 +65,46 @@ export class Orders {
         throw new Error("请先核实待处理订单，避免重复交易");
       options.signal?.throwIfAborted();
       const from = await this.identity(options);
+      let tradeInput = { ...intent.input };
+      if (
+        (intent.operation || "trade") === "trade" &&
+        Object.hasOwn(tradeInput, "amountDecimal")
+      ) {
+        if (tradeInput.amount != null)
+          throw new Error("amountDecimal 与原始整数 amount 只能提供一个");
+        if (
+          typeof tradeInput.amountDecimal !== "string" ||
+          !/^\d+(\.\d+)?$/.test(tradeInput.amountDecimal)
+        )
+          throw new Error(
+            "交易数量必须为普通十进制字符串，不能使用浮点数或科学计数法",
+          );
+        let decimals = 18;
+        if (tradeInput.side === "sell") {
+          const info = await this.prepare(
+            "token-info",
+            { token: tradeInput.token },
+            options,
+          );
+          decimals = info.decimals;
+          if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255)
+            throw new Error("链上 decimals 无效，未准备交易");
+        } else if (tradeInput.side !== "buy")
+          throw new Error("交易方向必须为 buy 或 sell");
+        try {
+          tradeInput.amount = parseUnits(
+            tradeInput.amountDecimal,
+            decimals,
+          ).toString();
+        } catch {
+          throw new Error(
+            `数量精度超出代币的 ${decimals} 位小数，请明确卖出数量`,
+          );
+        }
+        if (BigInt(tradeInput.amount) <= 0n)
+          throw new Error("交易数量必须大于零");
+        delete tradeInput.amountDecimal;
+      }
       const check = await this.prepare(
         "wallet-check",
         {
@@ -86,7 +127,7 @@ export class Orders {
       if (!command) throw new Error("未支持的协议操作");
       const plan = await this.prepare(
         command,
-        { ...intent.input, from },
+        { ...tradeInput, from },
         options,
       );
       const payload = walletPayload(plan);
@@ -147,6 +188,7 @@ export class Orders {
       );
   }
   async execute(id, fingerprint) {
+    this.expirePreviews();
     if (this.busy) throw new Error("已有钱包操作正在进行");
     this.busy = true;
     let row;
@@ -214,6 +256,7 @@ export class Orders {
     };
   }
   async pollReceipts() {
+    this.expirePreviews();
     // Receipt polling never retries signing or broadcasting.
     if (this.polling) return;
     this.polling = true;
@@ -243,6 +286,7 @@ export class Orders {
       ...current,
       status: receipt.status,
       receipt,
+      confirmedAt: Date.now(),
       ...(current.metadata &&
       receipt.status === "CONFIRMED" &&
       current.metadataStatus !== "PUBLISHED"
@@ -294,8 +338,22 @@ export class Orders {
     const row = this.store.get("order", id);
     if (!row || !unresolved.has(row.status))
       throw new Error("只能核实未决订单");
-    const rpc =
-      provider || new JsonRpcProvider("https://bsc-dataseed2.binance.org");
+    let rpc = provider;
+    if (!rpc) {
+      const details = await this.prepare("transaction-details", { hash });
+      rpc = {
+        getNetwork: async () => ({ chainId: BigInt(details.chainId) }),
+        getTransaction: async () =>
+          details.transaction
+            ? {
+                ...details.transaction,
+                value: BigInt(details.transaction.value),
+              }
+            : null,
+        getBlock: async () => details.block,
+        destroy() {},
+      };
+    }
     try {
       if ((await rpc.getNetwork()).chainId !== 56n) throw new Error("错误网络");
       const tx = await rpc.getTransaction(hash),
@@ -330,6 +388,7 @@ export class Orders {
     }
   }
   recover() {
+    this.expirePreviews();
     for (const row of this.store.list("order"))
       if (row.status === "EXECUTING")
         this.save({
@@ -337,9 +396,55 @@ export class Orders {
           status: "UNKNOWN",
           error: "应用曾中断，请核实钱包订单后继续。",
         });
+      else this.recordFeedback(row);
+  }
+  expirePreviews(now = Date.now()) {
+    for (const row of this.store.list("order"))
+      if (
+        row.status === "PREVIEW" &&
+        Number.isFinite(row.plan?.expiresAt) &&
+        row.plan.expiresAt * 1000 <= now
+      )
+        this.save({
+          ...row,
+          status: "EXPIRED",
+          error: "预览已过期，未提交交易。请重新准备并获取新报价。",
+        });
+  }
+  recordFeedback(row) {
+    if (!row.conversationId) return;
+    const text = {
+      CONFIRMED: `交易成功，已获得 BSC 链上确认。${row.plan?.action || ""}。${row.txHash ? `交易哈希：${row.txHash}。` : ""}${row.receipt?.blockNumber ? `确认区块：${row.receipt.blockNumber}。` : ""}${row.payload?.rebuildAfterConfirmation ? "这是授权或依赖步骤，请按原始意图重新准备下一步，获取新报价。" : ""}`,
+      REVERTED: `交易已上链但执行失败（回滚）。${row.txHash ? `交易哈希：${row.txHash}。` : ""}不会自动重发。`,
+      EXPIRED:
+        "此前的交易预览已过期，未通过该预览提交交易。确认按钮已停用，请重新准备交易以获取新报价。",
+      UNKNOWN:
+        "钱包执行请求超时或中断，结果尚待核实，不能据此认定交易失败。请先核实订单或交易哈希，不会自动重发。",
+    }[row.status];
+    if (!text) return;
+    const id = `${row.id}:${row.status}`;
+    if (this.store.get("order_event", id)) return;
+    this.store.put("order_event", {
+      id,
+      orderId: row.id,
+      conversationId: row.conversationId,
+      role: "assistant",
+      source: "transaction-status",
+      text,
+      at:
+        row.status === "EXPIRED"
+          ? row.plan.expiresAt * 1000
+          : row.confirmedAt || Date.now(),
+    });
+    this.emit({
+      type: "order-feedback",
+      orderId: row.id,
+      conversationId: row.conversationId,
+    });
   }
   save(row) {
     const result = this.store.put("order", row);
+    this.recordFeedback(result);
     this.emit({ type: "order", order: this.public(result) });
     return result;
   }

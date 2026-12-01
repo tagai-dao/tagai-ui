@@ -16,6 +16,7 @@ import { brokerNftInfo, prepareBrokerNft } from './lib/broker-nft.mjs'
 
 const commands = ['wallet-check','prepare-note','attach-note','submit-note','note-status','verify-note','capabilities', 'wallet-payload', 'api', 'resolve-token', 'token-search', 'creation-options', 'deployments', 'price', 'token-info', 'token-balance', 'index-info', 'prepare-index', 'mining-pools', 'prepare-trade', 'prepare-create', 'ipshare-info', 'ipshare-quote', 'prepare-ipshare', 'pool-info', 'prepare-pool', 'nft-info', 'nft-holdings', 'prepare-nft', 'receipt']
 const json = value => JSON.stringify(value, (_, value) => typeof value === 'bigint' ? String(value) : value)
+commands.push('transaction-details')
 async function main() {
   const [command, ...args] = process.argv.slice(2)
   if (!command || command === '--help' || command === 'help') return { commands, usage: 'node scripts/tagclaw.mjs <command> --input request.json [--rpc-url HTTPS_URL] [--out plan.json]', units: 'BNB=wei; tokens=raw integers; slippage=integer bps; chain=BSC 56' }
@@ -43,13 +44,20 @@ async function main() {
   else {
     const rpc = options['--rpc-url'] || process.env.TAGCLAW_BNB_RPC || 'https://bsc-dataseed2.binance.org'
     const request = new ethers.FetchRequest(rpc); request.timeout = 20000
-    const provider = new ethers.JsonRpcProvider(request)
+    const provider = new ethers.JsonRpcProvider(request, undefined, { batchMaxCount: 1 })
     try {
       if (command === 'note-status') {
         output=await notes.status(input)
         if(output.status==='accepted')output.verificationCheck=await verifyPublishedNote(provider,output)
       }
       else if (command === 'verify-note') output=await verifyPublishedNote(provider,input)
+      else if (command === 'transaction-details') {
+        if (!/^0x[0-9a-f]{64}$/i.test(input.hash || '')) throw new Error('INVALID_TRANSACTION_HASH')
+        if ((await provider.getNetwork()).chainId !== 56n) throw new Error('WRONG_CHAIN')
+        const tx = await provider.getTransaction(input.hash)
+        const block = tx?.blockNumber != null ? await provider.getBlock(tx.blockNumber) : null
+        output = { chainId: 56, transaction: tx ? { from: tx.from, to: tx.to, data: tx.data, value: tx.value, blockNumber: tx.blockNumber } : null, block: block ? { timestamp: block.timestamp } : null }
+      }
       else if (command === 'receipt') output = await receipt(provider, input.hash)
       else {
         const snapshot = await Snapshot.open(provider)

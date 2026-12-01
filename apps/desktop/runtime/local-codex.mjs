@@ -1,6 +1,7 @@
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { accessSync, constants, mkdtempSync, rmdirSync } from "node:fs";
+import { mkdtempSync, rmdirSync } from "node:fs";
+import { discoverCodex } from "./codex-runtime.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -15,19 +16,7 @@ export async function localCodex({
   statusOnly = false,
   network = process.env,
 }) {
-  const dirs = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
-  const cli = dirs
-    .map((dir) => path.join(dir, "codex"))
-    .find((p) => {
-      try {
-        accessSync(p, constants.X_OK);
-        return true;
-      } catch {
-        return false;
-      }
-    });
-  if (!cli)
-    throw new Error("未找到本机 Codex CLI；请先安装并使用 ChatGPT 登录。");
+  const { cli, dirs } = discoverCodex({ env: network });
   const env = { PATH: dirs.join(":") };
   for (const k of [
     "HOME",
@@ -82,6 +71,9 @@ export async function localCodex({
       "app-server",
       "--listen",
       "stdio://",
+      // Current Codex routes dynamic tools through this host. Shell/MCP/plugins remain disabled.
+      "--enable",
+      "code_mode_host",
       ...overrides,
       "-c",
       'model_provider="openai"',
@@ -99,7 +91,6 @@ export async function localCodex({
         "computer_use",
         "browser_use",
         "in_app_browser",
-        "code_mode_host",
         "image_generation",
       ].flatMap((f) => ["--disable", f]),
     ],
@@ -270,6 +261,7 @@ export async function localCodex({
       baseInstructions: instructions,
       dynamicTools: tools.map((t) => ({
         type: "function",
+        deferLoading: false,
         name: t.name,
         inputSchema: t.parameters,
         description: t.description,
