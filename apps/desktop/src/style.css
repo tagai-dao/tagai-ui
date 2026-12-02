@@ -646,6 +646,7 @@ h1 span {
 }
 .market-kind-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 24px;
 }

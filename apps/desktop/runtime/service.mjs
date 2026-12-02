@@ -128,6 +128,11 @@ export class Service {
   }
   async invoke(method, p = {}) {
     switch (method) {
+      case "studio.usesCodex":
+        return (
+          this.agent.codexEnabled &&
+          this.store.get("settings", "main")?.provider === "codex"
+        );
       case "bootstrap":
         this.orders.expirePreviews();
         return {
@@ -206,6 +211,8 @@ export class Service {
           title: "新对话",
           messages: [],
         });
+      case "studio.model":
+        return this.agent.editGame(p);
       case "chat":
         return this.agent.chat(p.id, p.text);
       case "chat.cancel":

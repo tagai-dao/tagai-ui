@@ -103,25 +103,36 @@ try {
     .locator(".navigation nav button")
     .filter({ hasText: "市场" })
     .click();
-  await page
-    .getByRole("navigation", { name: "市场分类" })
-    .getByRole("button", { name: "on-chain ETF", exact: true })
-    .click();
+  const tabs = page.getByRole("navigation", { name: "市场分类" });
+  assert.deepEqual(
+    await tabs
+      .getByRole("button")
+      .allTextContents()
+      .then((labels) => labels.map((label) => label.trim())),
+    ["Feed", "TagCoin", "on-chain ETF", "bStocks", "IPShare"],
+  );
+  assert.equal(
+    await page
+      .locator(".navigation nav button")
+      .filter({ hasText: /Feed|IPShare/ })
+      .count(),
+    0,
+  );
+  await workspace.getByText("Feed new", { exact: true }).waitFor();
+  await tabs.getByRole("button", { name: "TagCoin", exact: true }).click();
+  await workspace.getByPlaceholder("搜索代币").waitFor();
+  await tabs.getByRole("button", { name: "bStocks", exact: true }).click();
+  await workspace.getByText("Stock 0", { exact: true }).waitFor();
+  await tabs.getByRole("button", { name: "on-chain ETF", exact: true }).click();
   await workspace.getByText("Basket fixture", { exact: true }).waitFor();
   assert.equal(await panel.getByText("Stock 0", { exact: true }).count(), 1);
-  await page
-    .locator(".navigation nav button")
-    .filter({ hasText: "Feed" })
-    .click();
+  await tabs.getByRole("button", { name: "Feed", exact: true }).click();
   await workspace.getByText("Feed new", { exact: true }).waitFor();
   await workspace
     .getByRole("button", { name: "Trending", exact: true })
     .click();
   await workspace.getByText("Feed trending", { exact: true }).waitFor();
-  await page
-    .locator(".navigation nav button")
-    .filter({ hasText: "IPShare" })
-    .click();
+  await tabs.getByRole("button", { name: "IPShare", exact: true }).click();
   await workspace.getByText("User ipshare", { exact: true }).waitFor();
   await workspace.getByRole("button", { name: "PnL", exact: true }).click();
   await workspace.getByText("User pnl", { exact: true }).waitFor();

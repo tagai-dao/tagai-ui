@@ -103,3 +103,11 @@ CI 配置模板在 `ci/desktop.yml.example`。维护者可复制到仓库 `.gith
 - 完成实际 24 小时运行、睡眠唤醒和升级保留数据的验收。没有自动更新服务，v0.1 采用签名安装包手动升级，升级前备份用户目录，回滚前确认数据库 schema 兼容。
 
 上述发布门槛与功能开发分别记录。未通过前不发布公共下载、不启用无人值守实盘。
+
+### 游戏工作室（macOS Apple Silicon）
+
+从侧栏进入「游戏工作室 → 打开 AI 游戏 IDE」。随 TagClaw 分发的 OhMyGame 在独立窗口运行，可新建项目、编辑画布、使用项目 Agent 和试玩。工程与编辑器设置保存在独立的游戏工作室配置下。设置了本机 Codex 的开发版或 local-codex 包会在首次配置编辑器时启用已发现的 Codex CLI，使用工作区权限。其他模型可在编辑器内配置。
+
+开发者执行 `npm run studio:prepare` 可下载并校验固定的 macOS arm64 发行包。`npm start` 和 Mac 打包流程也会准备该依赖。下载缓存位于被 Git 忽略的 `.local/studio-runtime`。源代码及许可证信息随安装包提供，见 resources/studio。使用 `npm run test:studio` 验证开发版入口，指定 `TAGCLAW_EXECUTABLE` 可验证打包产物。
+
+「选择 Godot 工程」和商队模板提供轻量草稿、试玩与 ZIP 导出。完整游戏开发使用「打开 AI 游戏 IDE」。社区插件当前输出分发草稿。
