@@ -112,6 +112,66 @@ export class Agent {
   cancel(id) {
     this.runs.get(id)?.abort();
   }
+  async editGame({ kind, label, value, request }) {
+    if (typeof request !== "string" || !request.trim() || request.length > 2000)
+      throw new Error("请输入 1–2000 个字符");
+    const config = this.store.get("settings", "main") || {};
+    const instructions =
+      "你是游戏参数编辑器。只能修改给定字段。返回严格 JSON 对象 {value: 新值}；如果要求不属于这个字段，返回 {error: 原因}。" +
+      (kind === "rates"
+        ? "value 是按路线顺序排列的完整基础报价数组，每站一个 1 至 1000 的整数。整组替换时按用户给出的报价个数设置站数；局部修改时保留其他站。站点序号、旧价和站数都不是新报价。如果无法判断每站的报价，请说明需要澄清的部分。"
+        : "对白为最多240个字符的中文字符串。");
+    const input = [
+      {
+        role: "user",
+        content: JSON.stringify({ kind, label, value, request }),
+      },
+    ];
+    const signal = AbortSignal.timeout(120000);
+    let text;
+    if (config.provider === "codex") {
+      if (!this.codexEnabled) throw new Error("此版本未启用本机 Codex");
+      text = await this.codex({
+        instructions,
+        input,
+        tools: [],
+        signal,
+        delta: () => {},
+      });
+    } else {
+      const key = await this.getKey();
+      if (!key) throw new Error("请先在模型设置中连接模型");
+      const res = await this.fetch("https://api.openai.com/v1/responses", {
+        method: "POST",
+        signal,
+        headers: {
+          Authorization: "Bearer " + key,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: config.model || "gpt-4.1-mini",
+          instructions,
+          input,
+          text: { format: { type: "json_object" } },
+          max_output_tokens: 600,
+          store: false,
+        }),
+      });
+      if (!res.ok) throw new Error("模型请求失败 (" + res.status + ")");
+      const result = await res.json();
+      text = result.output
+        ?.flatMap((x) => x.content || [])
+        .filter((x) => x.type === "output_text")
+        .map((x) => x.text)
+        .join("");
+    }
+    const parsed = JSON.parse(
+      (text || "").trim().replace(/^```(?:json)?\s*|\s*```$/g, ""),
+    );
+    if (parsed.error) throw new Error(String(parsed.error));
+    const { validateValue } = await import("./studio-edit.mjs");
+    return validateValue(kind, parsed.value);
+  }
   async chat(id, text) {
     if (this.runs.has(id)) throw new Error("当前对话仍在运行");
     if (typeof text !== "string" || !text.trim() || text.length > 16000)

@@ -21,7 +21,10 @@
     "test:soak": "node tests/soak.mjs",
     "package:dir": "npm run build && electron-builder --dir --mac --arm64",
     "package:local-codex": "npm run build && electron-builder --dir --mac --arm64 --config.directories.output=release/local-codex --config.extraMetadata.tagclawLocalCodex=true",
-    "package:mac": "npm run build && electron-builder --mac dmg zip --arm64"
+    "package:mac": "npm run build && electron-builder --mac dmg zip --arm64",
+    "studio:prepare": "bash ci/prepare-studio.sh",
+    "prestart": "npm run studio:prepare",
+    "test:studio": "node tests/electron-studio.mjs"
   },
   "dependencies": {
     "undici": "7.30.2",
@@ -59,6 +62,10 @@
       {
         "from": "node_modules/undici",
         "to": "wallet-runtime/node_modules/undici"
+      },
+      {
+        "from": "resources/studio",
+        "to": "studio"
       }
     ],
     "mac": {
@@ -69,6 +76,7 @@
         "dmg",
         "zip"
       ]
-    }
+    },
+    "afterPack": "ci/package-studio.cjs"
   }
 }

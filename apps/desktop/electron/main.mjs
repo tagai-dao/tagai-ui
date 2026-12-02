@@ -17,6 +17,23 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { validateExternalLink } from "./external-links.mjs";
 
+import {
+  caravanFolder,
+  inspectProject,
+  exportStudioProject,
+} from "../runtime/studio.mjs";
+import { openStudioEditor } from "./studio-editor.mjs";
+import { playtest } from "./studio-playtest.mjs";
+import { studioField } from "../runtime/studio-edit.mjs";
+let studioFolder,
+  studioRevision = 0,
+  studioHistory = [];
+function selectStudio(folder) {
+  studioFolder = folder;
+  studioRevision++;
+  studioHistory = [];
+}
+
 const root = path.dirname(fileURLToPath(import.meta.url)),
   pending = new Map();
 let window, worker, ready, secretFile;
@@ -275,6 +292,87 @@ else {
           JSON.stringify(params).length > 100000
         )
           throw new Error("无效请求");
+        if (method === "studio.openEditor") {
+          const useCodex = await send({
+            method: "studio.usesCodex",
+            params: {},
+          });
+          await openStudioEditor(app, useCodex);
+          return true;
+        }
+        if (method === "studio.state") {
+          const folder = studioFolder;
+          return folder
+            ? {
+                project: await inspectProject(folder),
+                revision: studioHistory.at(-1) ?? null,
+              }
+            : null;
+        }
+        if (method === "studio.caravan") {
+          const info = await inspectProject(caravanFolder);
+          selectStudio(caravanFolder);
+          return info;
+        }
+        if (method === "studio.select") {
+          const result = await dialog.showOpenDialog(window, {
+            title: "选择 Godot 工程中的 project.godot",
+            properties: ["openFile"],
+            filters: [{ name: "Godot", extensions: ["godot"] }],
+          });
+          if (result.canceled) return null;
+          if (path.basename(result.filePaths[0]) !== "project.godot")
+            throw new Error("请选择 project.godot");
+          const folder = path.dirname(result.filePaths[0]);
+          const info = await inspectProject(folder);
+          selectStudio(folder);
+          return info;
+        }
+        if (method === "studio.playtest")
+          return playtest(window, studioFolder, studioHistory.at(-1));
+        if (method === "studio.undo") {
+          studioRevision++;
+          studioHistory.pop();
+          return studioHistory.at(-1) || null;
+        }
+        if (method === "studio.edit") {
+          const revision = studioRevision,
+            field = await studioField(studioFolder);
+          const last = studioHistory.at(-1);
+          if (
+            last &&
+            JSON.stringify(last.original) !== JSON.stringify(field.value)
+          )
+            throw new Error("源工程已更新，请重新选择");
+          await ready;
+          const value = await send({
+            method: "studio.model",
+            params: {
+              ...field,
+              value: last?.value ?? field.value,
+              request: params.request,
+            },
+          });
+          if (revision !== studioRevision)
+            throw new Error("工程已切换，请重新提交");
+          const edit = { ...field, original: field.value, value };
+          studioHistory.push(edit);
+          studioRevision++;
+          return edit;
+        }
+        if (method === "studio.export") {
+          const folder = studioFolder,
+            edit = studioHistory.at(-1);
+          if (!folder) throw new Error("请先选择工程");
+          const result = await dialog.showSaveDialog(window, {
+            defaultPath: "TagClaw-game.zip",
+            filters: [{ name: "OhMyGame 工程", extensions: ["zip"] }],
+          });
+          if (result.canceled) return null;
+          await exportStudioProject(folder, result.filePath, edit);
+          shell.showItemInFolder(result.filePath);
+          return result.filePath;
+        }
         if (method === "external.open") {
           return shell.openExternal(validateExternalLink(params.url));
         }

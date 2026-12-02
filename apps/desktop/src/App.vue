@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
 import TradeReview from "./components/TradeReview.vue";
+import GameStudio from "./components/GameStudio.vue";
 import TagAIModule from "./components/TagAIModule.vue";
-const marketModule = ref("tagcoin"),
+const marketModule = ref("home"),
   rightModule = ref("tagcoin");
 async function moduleAnalyze(text: string) {
   if (busy.value) return;
@@ -129,8 +130,7 @@ const recent = computed(() => state.value.conversations.slice(0, 12));
 const sections = [
   ["◌", "对话"],
   ["▤", "市场"],
-  ["≋", "Feed"],
-  ["◇", "IPShare"],
+  ["▧", "游戏工作室"],
   ["◈", "资产"],
   ["◷", "任务"],
   ["◇", "发行与协议"],
@@ -858,6 +858,7 @@ onUnmounted(() => {
         </div>
       </template>
       <section v-else class="workspace">
+        <GameStudio v-if="section === '游戏工作室'" />
         <template v-if="section === '市场'"
           ><div class="section-heading">
             <div>
@@ -871,12 +872,15 @@ onUnmounted(() => {
           <nav class="market-kind-tabs" aria-label="市场分类">
             <button
               v-for="[key, label] in [
+                ['home', 'Feed'],
                 ['tagcoin', 'TagCoin'],
                 ['etf', 'on-chain ETF'],
                 ['bstocks', 'bStocks'],
+                ['ipshare', 'IPShare'],
               ]"
               :key="key"
               :class="{ active: marketModule === key }"
+              :aria-pressed="marketModule === key"
               @click="marketModule = key"
             >
               {{ label }}
@@ -953,18 +957,6 @@ onUnmounted(() => {
             @analyze="moduleAnalyze"
           />
         </template>
-        <TagAIModule
-          v-if="section === 'Feed'"
-          key="home-feed"
-          module="home"
-          @analyze="moduleAnalyze"
-        />
-        <TagAIModule
-          v-if="section === 'IPShare'"
-          key="buidler"
-          module="ipshare"
-          @analyze="moduleAnalyze"
-        />
         <template v-if="section === '资产'"
           ><div class="section-heading">
             <div>

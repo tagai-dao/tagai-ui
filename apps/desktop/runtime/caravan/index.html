@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>商队集市</title>
+  <style>
+    body {
+      font: 17px/1.6 system-ui;
+      color: #e8e3d2;
+      background: #16251f;
+      max-width: 42rem;
+      margin: auto;
+      padding: 8vh 1rem;
+    }
+    article {
+      background: #253a30;
+      padding: 1.5rem;
+      border-radius: 1rem;
+    }
+    button {
+      padding: 0.7rem 1rem;
+      margin: 4px;
+      border: 0;
+      border-radius: 0.5rem;
+      font: inherit;
+      background: #ebc487;
+      color: #26251e;
+    }
+    p {
+      min-height: 1.6em;
+    }
+  </style>
+  <main>
+    <h1>商队集市</h1>
+    <article>
+      <h2 id="town"></h2>
+      <p id="inventory"></p>
+      <p id="quote"></p>
+      <button id="buy">买入一袋茶</button><button id="sell">卖出一袋茶</button
+      ><button id="next">去下一站</button>
+      <p id="log" aria-live="polite"></p>
+    </article>
+  </main>
+  <script type="module" src="./game.js"></script>
+</html>
