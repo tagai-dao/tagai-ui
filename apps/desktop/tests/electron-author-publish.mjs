@@ -43,7 +43,7 @@ const published = async () => {
 };
 const web = express();
 web.use(express.static(dist));
-web.get(["/bsc/desktop-account", "/bsc/games/:id"], (_q, r) =>
+web.get(["/bsc/account/login", "/bsc/desktop-account", "/bsc/games/:id"], (_q, r) =>
   r.sendFile(path.join(dist, "index.html")),
 );
 const site = await new Promise((r) => {
@@ -77,6 +77,8 @@ try {
           // Never forward fixture credentials or login requests to the network.
           if (u.origin === "https://tagai.fun")
             return fetch(origin + u.pathname + u.search);
+          if (u.origin === "https://bsc-api.tagai.fun" && u.pathname === "/tagclaw/desktop/me" && req.method === "GET")
+            return fetch(base + "/me");
           if (
             u.origin === "https://bsc-api.tagai.fun" &&
             u.pathname === "/tagclaw/desktop/code"
@@ -117,8 +119,14 @@ try {
     .waitFor({ timeout: 45000 });
   assert.equal(
     await popup.evaluate(() => sessionStorage.getItem("login-redirect")),
-    "/bsc/desktop-account",
+    "/bsc/account/login",
   );
+  assert.equal(new URL(popup.url()).pathname, "/bsc/account/login");
+  assert.equal(await popup.getByRole("heading", {name:"登录 TagAI 主账号"}).count(),1);
+  assert.equal(await popup.getByRole("button", {name:/Log in with Twitter/i}).count(),1);
+  assert.equal(await popup.locator('input[type="email"]:visible').count(),1);
+  assert.equal(await popup.locator(".el-dialog:visible, nav:visible").count(),0);
+  assert.doesNotMatch(await popup.locator("body").innerText(),/Unable to load Blinks|授权交易|Blinks/i);
   assert.equal(await popup.evaluate(() => typeof window.tagclaw), "undefined");
   // Simulate ONLY provider completion as if TagAI just persisted a web
   // account. No private account, real OTP, keys or wallet are used.

@@ -77,3 +77,10 @@ STUDIO_LIVE_PORTFOLIO=1 TAGCLAW_EXECUTABLE="$PWD/release/dec03-acceptance/mac-ar
 - 直读走已有协议适配器：校验链 ID 56 和部署，在一笔固定区块 Multicall 中读 BNB 余额、两个 ERC20 余额与各自精度；断言目标、子调用、地址、精度及失败路径。公开样本地址在线读到区块 137030309。钱包签名、连接授权、下单均非该路径的依赖。
 - 同一 Electron 窗口验收：本机 MySQL/Redis 的测试 TagAI 身份绑定公开样本地址；刻意阻断 World 响应，仍显示真实 BSC 的三种基础资产。第二栏复用本机已有 Binance 会话，显示另一地址的余额；暂停 Binance 后 TagAI 一栏仍有链上余额，未出现钱包登录框、未发交易。Binance 返回余额或分页历史前后均复核当前地址；单测在读取中途切换钱包会丢弃结果。
 - 复现同屏验收：为上一节的原生整站验收命令加 `STUDIO_LIVE_DUAL_PORTFOLIO=1`。需要可用的 BSC RPC 和现有 Binance 会话；不会打印该钱包的地址、余额、历史或凭证。外部 TagAI 身份提供方依然使用测试替身，不将这次通过记作生产 OAuth 或竞品跑分。
+
+### 桌面登录误入 Blinks 的回归
+
+- 2026-12-03，匿名 Chrome 在 530 × 740 的窗口访问当时的线上旧入口，最终 pathname 为 `/bsc/commerce/desktop-account`，没有显示 TagAI 登录组件。旧站的 `/:commerceid?` 将单段未知路径当分享 ID；HTTP 200 并不表示登录页存在。
+- 新入口为 `/bsc/account/login`，直接使用 TagAI 的 Twitter 和邮箱登录组件。整站 Electron 验收断言看得见邮箱输入框、Twitter 按钮，且没有导航、额外对话框或 Blinks。模拟身份提供方完成后，PKCE 回到 Desktop，不授予交易权限。
+- `node tests/electron-primary-login.mjs` 还覆盖旧 HTML 返回 200、窗口内 SPA 误跳 commerce、取消后重新打开生成新挑战。这项测试支持 `TAGCLAW_EXECUTABLE` 指向本机打包版，不访问用户凭证。要使用真实公网账号，网页端登录入口和桌面会话 API 必须一起上线。
+- 旧包连接官网时，主文档在约 0.6 秒已返回 200，但新页面的握手没有发生，30 秒后超时。修复版先用同一隔离会话匿名检查入口 HTML 的版本标记，再检查桌面会话 API 是否返回预期的 JSON 401；两者均通过后才打开登录窗口。真实打包版对当时的旧官网实测 868 毫秒提示入口未上线，未创建登录窗口，提示不含 Electron IPC 错误前缀。两端均已就绪的本机整站测试仍能显示正式登录组件并完成测试身份换码；这是本机验收，不代表生产服务已部署。

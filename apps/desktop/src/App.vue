@@ -45,14 +45,14 @@ async function accountAction(
 ) {
   if (desktopBusy.value) return;
   desktopBusy.value = true;
-  desktopNotice.value = "";
+  desktopNotice.value = method === "desktop.login" && params.kind === "tagai" ? "正在打开 TagAI 登录页…" : "";
   try {
     const ok = await call(method, params);
     if (ok !== false) {
       desktopNotice.value = success;
-    }
+    } else desktopNotice.value = "";
   } catch (e: any) {
-    desktopNotice.value = e.message;
+    desktopNotice.value = String(e?.message || "账号操作未完成，请重试。").replace(/^Error invoking remote method 'tagclaw:invoke':\s*(?:Error:\s*)?/, "");
   } finally {
     desktopBusy.value = false;
     await reload();

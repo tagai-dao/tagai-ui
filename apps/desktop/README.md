@@ -124,7 +124,7 @@ CI 配置模板在 `ci/desktop.yml.example`。维护者可复制到仓库 `.gith
 
 项目的「发布到 TagAI」只提交 Web 构建 ZIP，不提交工程目录、钱包或密钥。收到 TagAI 的发布回执后才能打开作品页；同一作者重新发布同一项目更新原链接。作品页支持下载和匿名浏览器试玩。每个构建使用独立来源，不能调用 Desktop 接口；构建上限 4 MiB、展开上限 24 MiB。目前支持静态单人 Web 游戏，不代表云存档、多人或所有引擎导出均已兼容。草稿工具的 ZIP 导出仍是本地操作。
 
-联调需同时部署网页的 /bsc/desktop-account 和 /bsc/games/:id、tiptag-api 的 /tagclaw/desktop，执行迁移 migrations/tagclaw_desktop.sql，并提供支持 GETDEL 的 Redis（6.2+）。游戏公开上传默认关闭，经运维审核再设置 TAGCLAW_GAME_PUBLISH=1；反向代理和 MySQL max_allowed_packet 必须允许对应的请求大小。正式开放前制定容量、内容审核与下架策略。
+联调需同时部署网页的 `/bsc/account/login`（旧桌面入口 `/bsc/desktop-account` 保留为别名）与 `/bsc/games/:id`、tiptag-api 的 `/tagclaw/desktop`，执行迁移 `migrations/tagclaw_desktop.sql`，并提供支持 GETDEL 的 Redis（6.2+）。登录页直接展示 TagAI 的 Twitter/邮箱组件；旧站退回通用首页或 Blinks 时，桌面不展示该窗口。游戏公开上传默认关闭，经运维审核再设置 TAGCLAW_GAME_PUBLISH=1；反向代理和 MySQL max_allowed_packet 必须允许对应的请求大小。正式开放前制定容量、内容审核与下架策略。
 
 试玩另需独立的非 tagai.fun 站点，配置通配 DNS/TLS；子域仅反代隔离播放器，不转发到 TagAI API，不设置身份 cookie。用 Node 22.13+ 运行 tiptag-api 的 `TAGCLAW_GAME_PLAYER_DOMAIN=<播放器域> node server/game-player.js`（默认监听 127.0.0.1:4391，保留 Host），前端以相同的 `VITE_TAGCLAW_GAME_PLAYER_DOMAIN` 构建。未配置播放器域、旧版无验证构建时，作品页只提供下载。
 

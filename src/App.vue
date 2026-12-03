@@ -21,9 +21,13 @@ import { refreshRobinhoodBStockRegistry, registerRobinhoodStockCommunities } fro
 import type { Community } from "./types";
 
 import { startV13RegistrationSync } from '@/utils/v13/registration-sync';
+import { isDesktopLoginPath } from '@/utils/desktopLogin'
+function loginOnly() {
+  return route.name === 'desktop-login' || (route.name === 'privy-callback' && isDesktopLoginPath(sessionStorage.getItem('login-redirect')))
+}
 
 let stopRegistrationSync: (() => void) | undefined;
-onMounted(() => { stopRegistrationSync = startV13RegistrationSync(); });
+onMounted(async () => { await router.isReady(); if (!loginOnly()) stopRegistrationSync = startV13RegistrationSync(); });
 onUnmounted(() => stopRegistrationSync?.());
 
 const stateStore = useStateStore();
@@ -74,7 +78,7 @@ async function updateIPShare() {
 
 onMounted(async () => {
   await router.isReady();
-  
+  if (loginOnly()) return;
   initPlugin();
   if (chainStore.deployment.key === 'rh') {
     // Preload the Router-backed stock registry without blocking first paint.
@@ -144,8 +148,8 @@ onMounted(async () => {
 <template>
   <div id="app" :class="route.name==='home'?'bg-img-home':'bg-img-common'">
     <Layout></Layout>
-    <OpenAppBanner />
-    <BlinkSourceBanner />
+    <OpenAppBanner v-if="!loginOnly()" />
+    <BlinkSourceBanner v-if="!loginOnly()" />
   </div>
 </template>
 
