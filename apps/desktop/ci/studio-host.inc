@@ -145,6 +145,7 @@ export async function mountStudio({
     pluginFrameAncestors: ["file:"],
     piAgentDirectory: path.join(profile, "pi-agent"),
     pluginUiDirectory: path.join(resources, "plugin-ui"),
+    bundledPluginsDirectory: path.join(path.dirname(fileURLToPath(import.meta.url)), "tagclaw-plugins"),
     preinstalledPluginsDirectory: path.join(resources, "preinstalled-plugins"),
     examplesDirectory: path.join(resources, "examples"),
     externalSkillDirectory: path.join(
