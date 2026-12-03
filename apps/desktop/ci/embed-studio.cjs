@@ -6,6 +6,11 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const asar = require("@electron/asar");
 const dest = process.argv[2];
+fs.cpSync(
+  path.join(__dirname, "studio-plugins"),
+  path.join(dest, "tagclaw-plugins"),
+  { recursive: true },
+);
 const resources = "OhMyGame.app/Contents/Resources";
 const root = "./" + resources + "/app.asar/dist/desktop/";
 function source(name, digest, extension = "js") {
@@ -123,6 +128,7 @@ const upstreamImports = imports(part(main, "import ", "ignoreBrokenStdio();"))
   )
   .join("\n");
 const setup = fs.readFileSync(path.join(__dirname, "studio-host.inc"), "utf8");
+fs.copyFileSync(path.join(__dirname, "studio-clipboard.mjs"), path.join(dest, "studio-clipboard.mjs"));
 const operations =
   part(
     main,
@@ -144,7 +150,7 @@ const operations =
       "event.sender !== mainWindow.webContents",
     ) +
   part(main, "function captureBounds", "function packagedEsbuildBinary");
-const embeddedOperations = operations.replace(
+const embeddedOperations = operations.replace("clipboardFilePaths(clipboard)", "studioClipboardPaths(clipboard, clipboardFilePaths)").replace(
   part(
     operations,
     'handle("ohmygame:open-auth-url"',
@@ -168,6 +174,7 @@ const binary = main
 fs.writeFileSync(
   path.join(dest, "embedded-host.mjs"),
   upstreamImports +
+    '\nimport { studioClipboardPaths } from "./studio-clipboard.mjs";\n' +
     '\nimport { mountPage } from "./embedded-window.mjs";\n' +
     setup
       .replace("/* UPSTREAM ENGINE */", () => engine)

@@ -251,10 +251,32 @@ try {
     if (!r.ok) throw new Error("Could not register test project: " + r.status);
     return (await r.json()).id;
   }, fixture);
+  const upgradePlugin = await editor.evaluate(async (id) => {
+    const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+    const url = daemonUrl + "/projects/" + id + "/plugins";
+    const headers = { authorization: "Bearer " + token, "content-type": "application/json" };
+    const pluginId = "tagclaw/project-upgrades";
+    async function read() {
+      const res = await fetch(url, { headers });
+      if (!res.ok) throw Error("Could not read project plugins: " + res.status);
+      return (await res.json()).plugins.find(p => p.id === pluginId);
+    }
+    const initial = await read();
+    for (const on of [false, true]) {
+      const res = await fetch(url + "/" + pluginId, { method: "PUT", headers, body: JSON.stringify({ on }) });
+      if (!res.ok) throw Error("Could not toggle upgrade instructions: " + res.status);
+      const current = await read();
+      if (!current || (current.status === "active") !== on) throw Error("Project opt-out did not take effect");
+    }
+    return initial;
+  }, project);
+  assert.equal(upgradePlugin?.status, "active", "Upgrade instructions must activate on an existing game");
+  assert.deepEqual(upgradePlugin.capabilities, []);
   const liveAI = process.env.STUDIO_AI_EDIT_E2E === "1";
+  let playtestScore = 42;
   const runEdit = async () => {
     const { checkAiEdit } = await import("./studio-ai-edit.mjs");
-    await checkAiEdit({ page, editor, project, fixture });
+    playtestScore = await checkAiEdit({ page, editor, project, fixture });
   };
   if (process.env.TAGCLAW_DISTRIBUTION_E2E === "1") {
     const artifact = async () =>
@@ -287,7 +309,7 @@ try {
         "document.querySelector('button').onclick=e=>e.target.textContent=42",
       );
     const { distributionE2E } = await import("./game-distribution-e2e.mjs");
-    await distributionE2E(project, v1, v2, liveAI ? 44 : 43);
+    await distributionE2E(project, v1, v2, liveAI ? playtestScore : 43);
   } else if (liveAI) await runEdit();
   for (const [tab, hash] of [
     ["项目", "#/projects"],
@@ -323,6 +345,10 @@ try {
       await editor.locator(".project-frame").first().waitFor();
       await assertStudioSurface(".project-frame");
       assert.ok(editor.url().includes("/projects/" + project));
+      if (process.env.STUDIO_TEST_CLIPBOARD === "1") {
+        const { checkStudioClipboard } = await import("./studio-clipboard-ui.mjs");
+        await checkStudioClipboard({ app, editor, fixture });
+      }
       if (process.env.STUDIO_TEST_CODEX === "1") {
         await page.evaluate(() => window.tagclaw.invoke("settings.save", {
           provider: "codex", model: "gpt-4.1-mini", dailyWei: "0",
@@ -387,7 +413,7 @@ try {
             );
             await gameButton.click({ timeout: 3000 });
             await frame
-              .getByRole("button", { name: liveAI ? "44" : "42", exact: true })
+              .getByRole("button", { name: String(playtestScore), exact: true })
               .waitFor();
             played = true;
           }
@@ -416,7 +442,7 @@ try {
       await waitPane(openProject);
       await page.getByRole("button", { name: "发布到 TagAI", exact: true }).waitFor();
       const game = app.context().pages().flatMap(p => p.frames()).find(f => f.url().startsWith("http://127.0.0.1:"));
-      await game.getByRole("button", { name: liveAI ? "44" : "42", exact: true }).waitFor();
+      await game.getByRole("button", { name: String(playtestScore), exact: true }).waitFor();
     }
   }
   await page.getByRole("button", { name: "草稿工具", exact: true }).click();
