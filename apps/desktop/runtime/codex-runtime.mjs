@@ -21,7 +21,8 @@ export function discoverCodex({
     ),
   ];
   const candidates = [
-    ...dirs.map((dir) => path.join(dir, "codex")),
+    // The desktop subscription's bundled client may expose a newer catalog
+    // than a separately installed shell CLI. Keep PATH as the fallback.
     ...["/Applications", path.join(home, "Applications")].flatMap((base) => [
       path.join(
         base,
@@ -29,6 +30,7 @@ export function discoverCodex({
       ),
       path.join(base, "Codex.app/Contents/Resources/codex"),
     ]),
+    ...dirs.map((dir) => path.join(dir, "codex")),
   ];
   for (const cli of candidates) {
     try {

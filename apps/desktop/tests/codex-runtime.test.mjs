@@ -2,15 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { discoverCodex } from "../runtime/codex-runtime.mjs";
 
-test("Finder environment discovers ChatGPT bundled Codex without a global CLI", () => {
+test("the bundled desktop Codex wins even when Homebrew Codex is installed", () => {
   const bundled =
     "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
   assert.equal(
     discoverCodex({
-      env: { PATH: "/usr/bin:/bin" },
+      env: { PATH: "/opt/homebrew/bin:/usr/bin:/bin" },
       home: "/Users/example",
       accessible: (value) => {
-        if (value !== bundled) throw new Error("missing");
+        if (![bundled, "/opt/homebrew/bin/codex"].includes(value))
+          throw new Error("missing");
       },
     }).cli,
     bundled,
