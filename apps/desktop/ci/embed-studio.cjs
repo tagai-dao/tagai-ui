@@ -81,6 +81,15 @@ const player = source(
 fs.writeFileSync(
   path.join(dest, "embedded-player.mjs"),
   imports(player)
+    // On macOS a native child of the editor WebContentsView can run while
+    // remaining behind its Chromium surface. Stack the player above the
+    // editor in the owner window, preserving editor-relative clipping.
+    .replaceAll("game.parent.contentView.removeChildView(game.view)", "(game.parent.nativeOwner ?? game.parent).contentView.removeChildView(game.view)")
+    .replace("parent.contentView.addChildView(game.view)", "(parent.nativeOwner ?? parent).contentView.addChildView(game.view)")
+    .replace("const [width, height] = parent.getContentSize();", `const [width, height] = parent.getContentSize();
+            const offset = parent.nativeOwner ? parent.getContentBounds() : { x: 0, y: 0 };`)
+    .replace("game.view.setBounds({ x: 0, y: 0, width, height })", "game.view.setBounds({ x: offset.x, y: offset.y, width, height })")
+    .replace("game.view.setBounds({ x, y, width:", "game.view.setBounds({ x: offset.x + x, y: offset.y + y, width:")
     .replace(
       "dialog.showSaveDialogSync(window, options)",
       "dialog.showSaveDialogSync(window.nativeOwner ?? window, options)",

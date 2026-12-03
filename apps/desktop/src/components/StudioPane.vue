@@ -89,7 +89,10 @@ async function open(tab: string) {
         mine: mine.value,
       });
       if (id === revision) games.value = rows;
-    } else await window.tagclaw.invoke("studio.navigate", { tab });
+    } else {
+      const resumed = await window.tagclaw.invoke("studio.navigate", { tab });
+      if (resumed && id === revision) project.value = true;
+    }
   } catch (e: any) {
     if (id === revision) failure.value = e.message;
   } finally {

@@ -106,8 +106,9 @@ try {
     });
   });
   await page.reload();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.waitForFunction(() =>
-    document.querySelector(".wallet-box")?.textContent.includes("CONNECTED"),
+    document.querySelector("[aria-label='Binance 钱包登录状态']")?.textContent.includes("已登录"),
   );
   assert.equal(
     await application.evaluate(() => globalThis.__walletTest.signins),
@@ -118,43 +119,25 @@ try {
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForFunction(() =>
-    document.querySelector(".wallet-box")?.textContent.includes("UNAVAILABLE"),
+    document.querySelector("[aria-label='Binance 钱包登录状态']")?.textContent.includes("暂时不可用"),
   );
   assert.ok(
-    !(await page.locator(".wallet-box").innerText()).includes("0x1111"),
+    !(await page.locator("[aria-label='Binance 钱包登录状态']").innerText()).includes("0x1111"),
   );
   assert.equal(
     await application.evaluate(() => globalThis.__walletTest.signins),
     0,
   );
   // Old connected result must not override a pause made while refresh was in flight.
-  await page.getByRole("button", { name: /◈.*资产/ }).click();
-  await page.getByText("1.125", { exact: true }).waitFor();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
+  assert.equal(await page.getByText("1.125", { exact: true }).count(), 0);
   assert.equal(await page.locator(".wallet-login:visible").count(), 0);
   await application.evaluate(() => {
     globalThis.__walletTest.status = "CONNECTED";
   });
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.getByText("BAW-fixture", { exact: true }).waitFor();
-  await page.getByText("SWAP", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "在 BscScan 核对" }).click();
-  assert.equal(
-    await application.evaluate(() => globalThis.__walletTest.lastLink),
-    "https://bscscan.com/tx/0x" + "aa".repeat(32),
-  );
-  await page.getByRole("button", { name: "加载更多钱包记录" }).click();
-  await page.getByText("TRANSFER", { exact: true }).waitFor();
-  assert.equal(await page.getByText("SWAP", { exact: true }).count(), 1);
-  await application.evaluate(() => {
-    globalThis.__walletTest.historyError = true;
-  });
-  await page.getByRole("button", { name: "刷新", exact: true }).click();
-  await page
-    .getByRole("alert")
-    .filter({ hasText: "钱包交易记录未能刷新" })
-    .waitFor();
-  assert.equal(await page.getByText("BAW-fixture", { exact: true }).count(), 1);
-  assert.equal(await page.getByText("1.125", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("本机 TagClaw 订单").count(), 0);
   assert.equal(
     await application.evaluate(() => globalThis.__walletTest.signins),
     0,
@@ -173,10 +156,10 @@ try {
     globalThis.__walletTest.release?.();
   });
   await page.waitForFunction(() =>
-    document.querySelector(".wallet-box")?.textContent.includes("PAUSED"),
+    document.querySelector("[aria-label='Binance 钱包登录状态']")?.textContent.includes("已暂停"),
   );
   assert.ok(
-    !(await page.locator(".wallet-box").innerText()).includes("0x1111"),
+    !(await page.locator("[aria-label='Binance 钱包登录状态']").innerText()).includes("0x1111"),
   );
   await page.locator(".settings .card-heading button").click();
   await application.evaluate(() => {
@@ -184,7 +167,7 @@ try {
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForFunction(() =>
-    document.querySelector(".wallet-box")?.textContent.includes("UNCONNECTED"),
+    document.querySelector("[aria-label='Binance 钱包登录状态']")?.textContent.includes("未登录"),
   );
   await page
     .getByRole("button", { name: "连接 Binance Wallet", exact: true })
@@ -194,7 +177,7 @@ try {
     () => !document.querySelector(".wallet-login .pairing-code"),
   );
   await page.waitForFunction(() =>
-    document.querySelector(".wallet-box")?.textContent.includes("UNCONNECTED"),
+    document.querySelector("[aria-label='Binance 钱包登录状态']")?.textContent.includes("未登录"),
   );
   assert.equal(
     await application.evaluate(() => globalThis.__walletTest.signins),

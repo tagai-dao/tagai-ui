@@ -113,6 +113,7 @@ try {
     .getByLabel("API Key", { exact: true })
     .fill("desktop-test-placeholder-not-a-real-api-key");
   await page.getByRole("button", { name: "保存设置" }).click();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.locator("nav button").filter({ hasText: "任务" }).click();
   await page.getByPlaceholder("准确代币 tick").fill("AIPRO");
   await page.getByRole("button", { name: "添加监控", exact: true }).click();

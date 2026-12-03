@@ -137,12 +137,21 @@ export async function openTagaiLogin(parent) {
         if (!settled && !ready && !supported) unavailable();
       } catch { if (!settled && !ready) unavailable(); }
     });
+    let oauthReturnStarted = false;
     const rejectWrongPage = (url) => {
       const u = new URL(url);
-      if (u.origin !== "https://tagai.fun" || u.origin + u.pathname === entry) return;
-      const oauthReturn = ready && ["/", "/bsc", "/callback", "/bsc/callback"].includes(u.pathname) &&
-        u.searchParams.has("privy_oauth_state") && u.searchParams.has("privy_oauth_code");
-      if (!oauthReturn) unavailable();
+      if (u.origin !== "https://tagai.fun" || u.origin + u.pathname === entry) {
+        oauthReturnStarted = false;
+        return;
+      }
+      if (ready && ["/", "/bsc", "/callback", "/bsc/callback"].includes(u.pathname)) {
+        // Privy removes the OAuth query via history.replaceState before the
+        // website finishes exchanging the session and returns to the login route.
+        if (u.searchParams.get("privy_oauth_state") && u.searchParams.get("privy_oauth_code"))
+          oauthReturnStarted = true;
+        if (oauthReturnStarted) return;
+      }
+      unavailable();
     };
     wc.on("did-navigate-in-page", (_e, url, main) => { if (main) rejectWrongPage(url); });
     wc.on("did-navigate", (_e, url) => {
