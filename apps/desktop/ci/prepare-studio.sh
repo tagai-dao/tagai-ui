@@ -23,3 +23,4 @@ if [[ ! -d "$destination/OhMyGame.app" ]]; then
   codesign --verify --deep --strict "$stage/OhMyGame.app"
   mv "$stage/OhMyGame.app" "$destination/"
 fi
+node ci/embed-studio.cjs "$destination"

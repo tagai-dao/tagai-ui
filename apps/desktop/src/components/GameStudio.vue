@@ -8,17 +8,6 @@ function errorMessage(error: unknown) {
   );
 }
 const project = ref<{ name: string; version: string; scene: string }>();
-async function openEditor() {
-  busy.value = true;
-  error.value = "";
-  try {
-    await window.tagclaw.invoke("studio.openEditor");
-  } catch (e) {
-    error.value = errorMessage(e);
-  } finally {
-    busy.value = false;
-  }
-}
 const testResult = ref("");
 async function testDraft() {
   busy.value = true;
@@ -90,14 +79,10 @@ async function run(action: "select" | "caravan" | "export") {
 </script>
 <template>
   <div class="section-heading">
-    <h2>游戏工作室</h2>
-    <button class="primary" :disabled="busy" @click="openEditor">
-      打开 AI 游戏 IDE
-    </button>
+    <h2>草稿工具</h2>
   </div>
   <p>
-    在独立编辑器窗口中新建游戏、编辑素材和试玩。首次使用可连接本机 Codex
-    或配置模型 API。
+    选择本地工程或商队模板，验证草稿并导出副本。
   </p>
   <button :disabled="busy" @click="run('select')">选择 Godot 工程</button>
   <p v-if="!project">

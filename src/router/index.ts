@@ -29,6 +29,16 @@ const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
     {
+      path: '/:chain(bsc)/desktop-account',
+      component: () => import('@/views/DesktopAccount.vue'),
+      meta: { tabBar: false, topBar: true },
+    },
+    {
+      path: '/:chain(bsc)/games/:id',
+      component: () => import('@/views/DesktopGame.vue'),
+      meta: { tabBar: false, topBar: true },
+    },
+    {
       path: `${chainPrefix}/:commerceid?`,
       name: 'home',
       component: HomeView,
@@ -202,7 +212,7 @@ router.beforeEach(async (to, from, next) => {
   // A pending game login returns to the existing callback page, even when Privy sends it to /.
   const gameReturn = sessionStorage.getItem('login-redirect')
   if (to.name !== 'privy-callback' && gameReturn &&
-      /^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(gameReturn) &&
+      (/^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(gameReturn) || gameReturn === '/bsc/desktop-account') &&
       to.query.privy_oauth_code && to.query.privy_oauth_state && to.query.privy_oauth_provider === 'twitter') {
     next({ name: 'privy-callback', params: { chain: gameReturn.split('/')[1] }, query: to.query, replace: true })
     return

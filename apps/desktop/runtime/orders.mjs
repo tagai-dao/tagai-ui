@@ -1,7 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { walletPayload } from "../vendor/tagclaw/scripts/lib/wallet-payload.mjs";
 import { bscAddress } from "./wallet.mjs";
-import { parseUnits } from "ethers";
 import { creationMetadata, Publication } from "./publication.mjs";
 
 const unresolved = new Set([
@@ -10,6 +9,43 @@ const unresolved = new Set([
   "PENDING_CONFIRMATION",
   "BROADCASTED",
 ]);
+function requireWalletReady(check) {
+  if (check?.canPreview === true) return;
+  const remedy = {
+    WALLET_NOT_CONNECTED: "请先连接 Binance Agentic Wallet。",
+    SENDER_MISMATCH: "当前钱包地址与交易发送人不一致；请核对后重新预览。",
+    SESSION_EXPIRED_OR_UNKNOWN:
+      "钱包会话已过期或有效期未知，请在 Binance App 核对。",
+    DEVELOPER_MODE_DISABLED:
+      "Developer Mode 未启用，请到 Binance App 查看签名设置。",
+    DEVELOPER_MODE_EXPIRED_OR_UNKNOWN:
+      "Developer Mode 有效期已过或未知，请在 Binance App 核对。",
+    DEVELOPER_QUOTA_UNAVAILABLE: "钱包美元额度不足或无法读取；请检查剩余额度。",
+    DEVELOPER_BALANCE_CAP_EXCEEDED:
+      "已超过 Binance Developer Mode 的余额上限。",
+    WALLET_LOCKED_OR_UNKNOWN:
+      "钱包有待核实的操作；请先查看交易记录或 Binance App 的确认请求。",
+    AGENT_ID_REQUIRED: "此交易需要已领取的 Binance Agent ID。",
+    AGENT_ID_UNKNOWN: "暂时无法确认 Agent ID 状态，请稍后重试，不要重复申请。",
+    BAW_UPDATE_REQUIRED: "请更新官方 Binance Agentic Wallet CLI。",
+  };
+  const reasons = [
+    ...new Set(
+      (Array.isArray(check?.issues) ? check.issues : [])
+        .map((x) => x?.code)
+        .filter((c) => typeof c === "string" && /^[A-Z_]{1,64}$/.test(c)),
+    ),
+  ];
+  throw Error(
+    "钱包尚未就绪：" +
+      (reasons
+        .map(
+          (c) =>
+            (remedy[c] || "无法完成此项检查，请稍后重试。") + " [" + c + "]",
+        )
+        .join(" ") || "未获得有效的预检结果。"),
+  );
+}
 export class Orders {
   constructor(
     store,
@@ -28,7 +64,9 @@ export class Orders {
     const status = await this.wallet.status(options);
     if (status.status !== "CONNECTED")
       throw new Error("请先连接 Binance Agentic Wallet");
-    return bscAddress(await this.wallet.address(options));
+    const address = bscAddress(await this.wallet.address(options));
+    await this.authorizeTrade?.(address);
+    return address;
   }
   invalidatePreviews(reason) {
     this.previewRevision++;
@@ -65,46 +103,6 @@ export class Orders {
         throw new Error("请先核实待处理订单，避免重复交易");
       options.signal?.throwIfAborted();
       const from = await this.identity(options);
-      let tradeInput = { ...intent.input };
-      if (
-        (intent.operation || "trade") === "trade" &&
-        Object.hasOwn(tradeInput, "amountDecimal")
-      ) {
-        if (tradeInput.amount != null)
-          throw new Error("amountDecimal 与原始整数 amount 只能提供一个");
-        if (
-          typeof tradeInput.amountDecimal !== "string" ||
-          !/^\d+(\.\d+)?$/.test(tradeInput.amountDecimal)
-        )
-          throw new Error(
-            "交易数量必须为普通十进制字符串，不能使用浮点数或科学计数法",
-          );
-        let decimals = 18;
-        if (tradeInput.side === "sell") {
-          const info = await this.prepare(
-            "token-info",
-            { token: tradeInput.token },
-            options,
-          );
-          decimals = info.decimals;
-          if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255)
-            throw new Error("链上 decimals 无效，未准备交易");
-        } else if (tradeInput.side !== "buy")
-          throw new Error("交易方向必须为 buy 或 sell");
-        try {
-          tradeInput.amount = parseUnits(
-            tradeInput.amountDecimal,
-            decimals,
-          ).toString();
-        } catch {
-          throw new Error(
-            `数量精度超出代币的 ${decimals} 位小数，请明确卖出数量`,
-          );
-        }
-        if (BigInt(tradeInput.amount) <= 0n)
-          throw new Error("交易数量必须大于零");
-        delete tradeInput.amountDecimal;
-      }
       const check = await this.prepare(
         "wallet-check",
         {
@@ -114,8 +112,7 @@ export class Orders {
         options,
       );
       // wallet-check owns current CLI/session/Developer Mode/Agent ID checks.
-      if (check.canPreview !== true && check.status !== "READY_FOR_PREVIEW")
-        throw new Error(`钱包尚未就绪：${JSON.stringify(check)}`);
+      requireWalletReady(check);
       const command = {
         trade: "prepare-trade",
         create: "prepare-create",
@@ -127,7 +124,7 @@ export class Orders {
       if (!command) throw new Error("未支持的协议操作");
       const plan = await this.prepare(
         command,
-        { ...tradeInput, from },
+        { ...intent.input, from },
         options,
       );
       const payload = walletPayload(plan);
@@ -135,7 +132,14 @@ export class Orders {
         throw new Error("钱包地址不一致");
       this.checkBudget(payload.transaction.value);
       options.signal?.throwIfAborted();
-      const preview = await this.wallet.preview(payload.transaction, options);
+      const preview = await this.wallet.preview(payload.transaction, {
+        ...options,
+        beforeRun: () => {
+          if (revision !== this.previewRevision)
+            throw new Error("钱包授权已变化");
+          this.checkTradeGrant?.(from);
+        },
+      });
       options.signal?.throwIfAborted();
       if (!preview.requestId) throw new Error("钱包未返回可执行预览");
       if (revision !== this.previewRevision)
@@ -203,8 +207,7 @@ export class Orders {
         from: row.from,
         operation: row.intent.operation || "trade",
       });
-      if (preflight.canPreview !== true)
-        throw new Error("钱包权限或会话已变化，请重新检查并预览");
+      requireWalletReady(preflight);
       // Readiness checks can be slow; revalidate the deadline immediately before
       // recording execution so an expired quote never reaches the wallet.
       walletPayload(row.plan);
@@ -219,7 +222,14 @@ export class Orders {
       if (this.store.get("order", id)?.status !== "PREVIEW")
         throw new Error("钱包状态已改变，预览已失效");
       row = this.save({ ...row, status: "EXECUTING", executedAt: Date.now() });
-      const result = await this.wallet.execute(row.preview.requestId);
+      const revision = this.previewRevision;
+      const result = await this.wallet.execute(row.preview.requestId, {
+        beforeRun: () => {
+          if (revision !== this.previewRevision)
+            throw new Error("钱包授权已变化");
+          this.checkTradeGrant?.(row.from);
+        },
+      });
       row = this.save({
         ...row,
         result,

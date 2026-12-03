@@ -1,5 +1,9 @@
 import { FetchRequest } from "ethers";
-import { EnvHttpProxyAgent, setGlobalDispatcher } from "undici";
+import {
+  EnvHttpProxyAgent,
+  setGlobalDispatcher,
+  fetch as proxyFetch,
+} from "undici";
 import { fileURLToPath } from "node:url";
 
 setGlobalDispatcher(new EnvHttpProxyAgent());
@@ -8,7 +12,7 @@ FetchRequest.registerGetUrl(async (request, signal) => {
   const controller = new AbortController();
   signal?.addListener(() => controller.abort());
   if (signal?.cancelled) controller.abort();
-  const response = await fetch(request.url, {
+  const response = await proxyFetch(request.url, {
     method: request.method,
     headers: request.headers,
     body: request.body,

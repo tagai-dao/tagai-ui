@@ -3,10 +3,47 @@ import assert from "node:assert/strict";
 import { runJson } from "../runtime/process.mjs";
 import { createProtocol } from "../runtime/protocol.mjs";
 import { walletCheck } from "../vendor/tagclaw/scripts/lib/wallet-check.mjs";
+import { tradeUnits } from "../vendor/tagclaw/scripts/lib/trade-units.mjs";
 import { Orders } from "../runtime/orders.mjs";
 import { Store } from "../runtime/store.mjs";
 import { createServer } from "node:http";
 import { connect } from "node:net";
+
+test("blocked readiness states give actionable reasons without exposing a full wallet report or calling preview", async () => {
+  const store = new Store(":memory:");
+  const token = "0x" + "11".repeat(20);
+  try {
+    const orders = new Orders(
+      store,
+      {
+        status: async () => ({ status: "CONNECTED" }),
+        address: async () => [{ binanceChainId: 56, address: token }],
+        preview: () => assert.fail(),
+      },
+      async (command) => {
+        assert.equal(command, "wallet-check");
+        return {
+          canPreview: false,
+          status: "READY_FOR_PREVIEW",
+          checks: { privateDiagnostic: "sensitive test value" },
+          issues: [{ code: "WALLET_LOCKED_OR_UNKNOWN" }],
+        };
+      },
+    );
+    await assert.rejects(
+      orders.preview({
+        operation: "trade",
+        input: { token, side: "sell", amount: "1" },
+      }),
+      (e) =>
+        e.message.includes("请先查看交易记录") &&
+        e.message.includes("WALLET_LOCKED_OR_UNKNOWN") &&
+        !e.message.includes("sensitive test value"),
+    );
+  } finally {
+    store.close();
+  }
+});
 
 test("real protocol child sends RPC through the configured proxy without JSON-RPC arrays", async () => {
   const methods = [];
@@ -166,12 +203,19 @@ test("human sell amounts use verified decimals without floating point; failed re
     },
   };
   const orders = new Orders(store, wallet, async (command, input) => {
-    if (command === "token-info") {
-      if (decimals === -1) throw new Error("RPC unavailable");
-      return { decimals };
-    }
     if (command === "wallet-check") return { canPreview: true };
-    captured = input;
+    assert.equal(command, "prepare-trade");
+    captured = (
+      await tradeUnits(
+        {
+          read: async () => {
+            if (decimals === -1) throw Error("RPC unavailable");
+            return [BigInt(decimals), "TOKEN"];
+          },
+        },
+        input,
+      )
+    ).input;
     const now = Math.floor(Date.now() / 1000);
     return {
       kind: "unsigned-transaction-plan",

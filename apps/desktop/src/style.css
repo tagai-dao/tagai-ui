@@ -1,20 +1,17 @@
+@import "../electron/tagclaw-palette.css";
+
 :root {
-  font-family:
-    Inter,
-    -apple-system,
-    BlinkMacSystemFont,
-    "PingFang SC",
-    sans-serif;
-  color: #eceee8;
-  background: #111310;
+  font-family: var(--tc-font);
+  color: var(--tc-text);
+  background: var(--tc-bg);
   font-synthesis: none;
-  --accent: #ff983e;
-  --muted: #858d80;
-  --line: #292e26;
-  --panel: #151813;
-  --card: #1a2115;
-  --up: #65cd8b;
-  --down: #fa7771;
+  --accent: var(--tc-accent);
+  --muted: var(--tc-muted);
+  --line: var(--tc-line);
+  --panel: var(--tc-panel);
+  --card: var(--tc-card);
+  --up: var(--tc-up);
+  --down: var(--tc-down);
   color-scheme: dark;
 }
 * {
@@ -32,14 +29,14 @@ select {
 button {
   cursor: pointer;
   color: inherit;
-  background: #20251d;
+  background: var(--tc-control);
   border: 1px solid var(--line);
   border-radius: 9px;
   padding: 9px 13px;
   transition: background 0.15s;
 }
 button:hover {
-  background: #2a3125;
+  background: var(--tc-hover);
 }
 button:disabled {
   cursor: default;
@@ -49,7 +46,7 @@ input,
 select,
 textarea {
   color: inherit;
-  background: #1b1f18;
+  background: var(--tc-field);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 10px;
@@ -116,6 +113,62 @@ i {
   display: grid;
   grid-template-columns: 218px minmax(580px, 1fr) auto;
   overflow: hidden;
+}
+.studio-subnav {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 4px 22px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.studio-subnav button {
+  padding: 5px 10px;
+}
+.studio-subnav button[aria-current="page"] {
+  color: var(--accent);
+  background: var(--card);
+}
+.studio-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.studio-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.studio-tools button {
+  font-size: 12px;
+  padding: 4px 9px;
+}
+.studio-tools {
+  align-items: center;
+}
+.studio-identity {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--tc-secondary);
+}
+.studio-account-error {
+  margin: 0;
+  padding: 6px 16px;
+  font-size: 12px;
+  color: var(--tc-accent);
+}
+.studio-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.studio-canvas:has(> p),
+.studio-canvas:has(.section-heading) {
+  padding: 16px;
 }
 .navigation {
   background: #10120f;

@@ -85,6 +85,7 @@ process.parentPort.on("message", async (event) => {
         },
       });
       service.key = message.key || "";
+      service.identity.session = message.desktopSession || null;
       post({ ready: true });
       return;
     }

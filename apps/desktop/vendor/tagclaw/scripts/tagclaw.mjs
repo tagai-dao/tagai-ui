@@ -6,6 +6,8 @@ import { Snapshot } from './lib/snapshot.mjs'
 import { trade, price, ipshare, ipshareQuote, nutbox, tokenInfo, tokenBalance, tokenState, agentTradeIdentity } from './lib/prepare.mjs'
 import { indexInfo, prepareIndex, miningPools } from './lib/index.mjs'
 import { create, creationOptions, receipt } from './lib/creation.mjs'
+import { tradeUnits } from './lib/trade-units.mjs'
+import { coreBalances } from './lib/account-core-balances.mjs'
 import * as deployment from './lib/deployment.mjs'
 import { PublicApi, API_RESOURCES, resolveToken } from './lib/api.mjs'
 import { legacyState, legacyTrade, legacyPrice } from './lib/legacy.mjs'
@@ -17,6 +19,7 @@ import { brokerNftInfo, prepareBrokerNft } from './lib/broker-nft.mjs'
 const commands = ['wallet-check','prepare-note','attach-note','submit-note','note-status','verify-note','capabilities', 'wallet-payload', 'api', 'resolve-token', 'token-search', 'creation-options', 'deployments', 'price', 'token-info', 'token-balance', 'index-info', 'prepare-index', 'mining-pools', 'prepare-trade', 'prepare-create', 'ipshare-info', 'ipshare-quote', 'prepare-ipshare', 'pool-info', 'prepare-pool', 'nft-info', 'nft-holdings', 'prepare-nft', 'receipt']
 const json = value => JSON.stringify(value, (_, value) => typeof value === 'bigint' ? String(value) : value)
 commands.push('transaction-details')
+commands.push('account-core-balances')
 async function main() {
   const [command, ...args] = process.argv.slice(2)
   if (!command || command === '--help' || command === 'help') return { commands, usage: 'node scripts/tagclaw.mjs <command> --input request.json [--rpc-url HTTPS_URL] [--out plan.json]', units: 'BNB=wei; tokens=raw integers; slippage=integer bps; chain=BSC 56' }
@@ -80,7 +83,11 @@ async function main() {
             }
           }
         }
-        let follow
+        let follow, tradeAsset
+        if(command==='prepare-trade'){
+          const prepared=await tradeUnits(snapshot,input,legacy)
+          input=prepared.input; tradeAsset=prepared.asset
+        }
         if(command==='prepare-trade'&&(input.followTxHash||input.followAgentId)){
           if(input.side!=='buy')throw new Error('FOLLOW_REQUIRES_BUY')
           follow=await notes.follow(input)
@@ -92,6 +99,7 @@ async function main() {
         else if (legacy && command === 'prepare-trade') output = await legacyTrade(snapshot, input, legacy)
         else if (legacy && command === 'mining-pools') output = await api.get('nutbox-by-token', input)
         else switch (command) {
+          case 'account-core-balances': output = await coreBalances(snapshot, input); break
           case 'creation-options': output = await creationOptions(snapshot, input); break
           case 'index-info': output = await indexInfo(snapshot, input); break
           case 'prepare-index': output = await prepareIndex(snapshot, input); break
@@ -110,6 +118,7 @@ async function main() {
           case 'pool-info': output = await nutbox(snapshot, input); break
           case 'prepare-pool': output = await nutbox(snapshot, input, true); break
         }
+        if(tradeAsset) output.tradeUnits={token:tradeAsset, side:input.side}
         if(follow){
           if(!output.rebuildAfterConfirmation)follow=await notes.followIntent(input,follow)
           output=attachFollow(output,follow)

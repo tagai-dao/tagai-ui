@@ -1,0 +1,158 @@
+// Adapt the two desktop composition roots of the pinned Apache-2.0 release.
+// All game UI, native feature handlers, navigation guards and project services
+// still come from the verified archive. Never import its app-wide bootstrap.
+const fs = require("node:fs");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const asar = require("@electron/asar");
+const dest = process.argv[2];
+const resources = "OhMyGame.app/Contents/Resources";
+const root = "./" + resources + "/app.asar/dist/desktop/";
+function source(name, digest, extension = "js") {
+  const bytes = asar.extractFile(
+    path.join(dest, resources, "app.asar"),
+    "dist/desktop/" + name + "." + extension,
+  );
+  if (crypto.createHash("sha256").update(bytes).digest("hex") !== digest)
+    throw new Error(
+      "Review the embedded studio adapter for this release: " + name,
+    );
+  return bytes.toString();
+}
+function part(s, begin, end) {
+  const i = s.indexOf(begin),
+    j = s.indexOf(end, i + begin.length);
+  if (i < 0 || j < i)
+    throw new Error("Missing studio adapter boundary: " + begin);
+  return s.slice(i, j);
+}
+function imports(s) {
+  return s.replace(
+    /from "(\.\.?\/[^"]+)"/g,
+    (_, spec) => 'from "' + root + spec + '"',
+  );
+}
+// The upstream renderer feature-detects these optional controls. TagClaw,
+// not a nested IDE, owns GPU settings, restarting, and application updates.
+const preload = source(
+  "preload",
+  "66265a05162c7d946a88838d81da7784ce2053fecd9890d2b2ce31fd927a0cbd",
+  "cjs",
+);
+fs.writeFileSync(
+  path.join(dest, "embedded-preload.cjs"),
+  preload
+    .replace(part(preload, "restartApp:", "focusWindow:"), "")
+    .replace(
+      part(preload, "updates: Object.freeze", "auth: Object.freeze"),
+      "",
+    ) +
+    `
+if (process.isMainFrame) window.addEventListener("DOMContentLoaded", () => {
+  new MutationObserver(() => {
+    const close = document.querySelector(".publish-dialog .ui-dialog-close");
+    if (!close || !location.hash.startsWith("#/projects/")) return;
+    close.click();
+    electron_1.ipcRenderer.send("tagclaw:review-game");
+  }).observe(document.body, { childList: true, subtree: true });
+});
+`,
+);
+const win = source(
+  "window",
+  "6b6f7af8c2ae1eeb0fd2f1fc41d461e35629a0632303d8757ccad514676acbbe",
+);
+const windowCode =
+  imports(part(win, "import ", "const moduleDirectory")) +
+  "export async function mountPage(window, owner, options, rendererTarget) {\n" +
+  part(win, "window.webContents.ipc.on(", "    // A hidden window").replace(
+    "parent: window",
+    "parent: owner",
+  ) +
+  "await window.webContents.loadURL(rendererTarget);\n}\n" +
+  part(win, "function isRendererPage", "export async function waitForRenderer");
+fs.writeFileSync(path.join(dest, "embedded-window.mjs"), windowCode);
+
+// Preview downloads need the real native window, not the editor's local bounds.
+const player = source(
+  "web-game-player",
+  "41543906cbea9e09f9cf9fbf4d1a6e84e26337ed809b376af8e43fc69636c0d7",
+);
+fs.writeFileSync(
+  path.join(dest, "embedded-player.mjs"),
+  imports(player)
+    .replace(
+      "dialog.showSaveDialogSync(window, options)",
+      "dialog.showSaveDialogSync(window.nativeOwner ?? window, options)",
+    )
+    .replace(
+      "new WebContentsView({ webPreferences: { sandbox: true,",
+      'new WebContentsView({ webPreferences: { partition: "persist:tagclaw-game-preview", sandbox: true,',
+    ),
+);
+
+const main = source(
+  "main",
+  "0537f267c3ba0feb0aa6b10d3f87d193342dfb9afed5583ca77134e23f5de383",
+);
+const upstreamImports = imports(part(main, "import ", "ignoreBrokenStdio();"))
+  .replace(root + "./web-game-player.js", "./embedded-player.mjs")
+  .split("\n")
+  .filter(
+    (line) => !/from "(?:undici\/|.*\/(?:updater|usage-data\.cjs))/.test(line),
+  )
+  .join("\n");
+const setup = fs.readFileSync(path.join(__dirname, "studio-host.inc"), "utf8");
+const operations =
+  part(
+    main,
+    "async function openProjectFile",
+    'handle("ohmygame:set-appearance"',
+  ) +
+  part(
+    main,
+    'handle("ohmygame:browse-plugin-directory"',
+    'handle("ohmygame:update-state"',
+  )
+    .replaceAll(
+      "dialog.showOpenDialog(mainWindow,",
+      "dialog.showOpenDialog(owner,",
+    )
+    .replace("dialog.showSaveDialog(window,", "dialog.showSaveDialog(owner,")
+    .replace(
+      "!BrowserWindow.fromWebContents(event.sender)",
+      "event.sender !== mainWindow.webContents",
+    ) +
+  part(main, "function captureBounds", "function packagedEsbuildBinary");
+const embeddedOperations = operations.replace(
+  part(
+    operations,
+    'handle("ohmygame:open-auth-url"',
+    'handle("ohmygame:take-auth-callback"',
+  ),
+  'handle("ohmygame:open-auth-url", () => { throw new Error("请在 TagClaw 的账户与设置中登录 TagAI"); });\n',
+);
+const engine = part(main, "const gameRecorder =", "let quitting = false;");
+const env = part(
+  main,
+  "async function packagedEnvironment",
+  "function captureBounds",
+).replace("process.resourcesPath", "resources");
+const binary = main
+  .slice(main.indexOf("function packagedEsbuildBinary"))
+  .split("//# sourceMappingURL")[0]
+  .replace(
+    "createRequire(import.meta.url)",
+    'createRequire(path.join(moduleDirectory, "main.js"))',
+  );
+fs.writeFileSync(
+  path.join(dest, "embedded-host.mjs"),
+  upstreamImports +
+    '\nimport { mountPage } from "./embedded-window.mjs";\n' +
+    setup
+      .replace("/* UPSTREAM ENGINE */", () => engine)
+      .replace(
+        "/* UPSTREAM OPERATIONS */",
+        () => embeddedOperations + env + binary,
+      ),
+);

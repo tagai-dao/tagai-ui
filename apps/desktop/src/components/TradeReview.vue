@@ -1,66 +1,20 @@
 <script setup lang="ts">
-defineProps<{ order: any }>();
+import { computed } from "vue";
+import { transactionReview } from "../../runtime/transaction-review.mjs";
+const props = defineProps<{ order: any }>();
+const fields = computed(() => transactionReview(props.order));
 const json = (value: any) => JSON.stringify(value, null, 2);
-const nativeAmount = (value: string) => {
-  try {
-    const amount = BigInt(value),
-      whole = amount / 10n ** 18n,
-      fraction = (amount % 10n ** 18n)
-        .toString()
-        .padStart(18, "0")
-        .replace(/0+$/, "");
-    return `${whole}${fraction ? "." + fraction : ""} BNB`;
-  } catch {
-    return "—";
-  }
-};
 </script>
 <template>
   <div class="review-grid">
     <div>
       <small>操作</small><strong>{{ order.plan.action }}</strong>
     </div>
-    <div><small>网络</small><strong>BSC · 56</strong></div>
-    <div>
-      <small>原始支付数量</small
-      ><strong
-        >{{
-          order.payload.review.quote?.amountIn ??
-          order.payload.transaction.value
-        }}
-        <em>raw units</em></strong
-      >
-    </div>
-    <div>
-      <small>预计获得 / 最低获得</small
-      ><strong
-        >{{ order.payload.review.quote?.expectedOut ?? "以模拟为准" }} /
-        {{ order.payload.review.quote?.minimumOut ?? "—" }}
-        <em>raw units</em></strong
-      >
-    </div>
-    <div>
-      <small>滑点</small
-      ><strong>{{
-        order.payload.review.quote?.slippageBps != null
-          ? `${order.payload.review.quote.slippageBps / 100}%`
-          : "不适用 / 见预览"
-      }}</strong>
-    </div>
-    <div>
-      <small>报价有效期</small
-      ><strong>{{
-        new Date(order.plan.expiresAt * 1000).toLocaleTimeString()
-      }}</strong>
+    <div v-for="[label, value] in fields" :key="label">
+      <small>{{ label }}</small
+      ><strong class="review-value">{{ value }}</strong>
     </div>
   </div>
-  <p class="mono">
-    发送人 {{ order.from }}<br />目标合约 {{ order.payload.transaction.to }}
-  </p>
-  <p>链上附带金额：{{ nativeAmount(order.payload.transaction.value) }}</p>
-  <p v-if="order.plan.token || order.intent.input?.token" class="mono">
-    资产合约 {{ order.plan.token || order.intent.input.token }}
-  </p>
   <p v-if="order.plan.predictedToken" class="mono">
     {{ order.plan.tick }} · 预计发行地址 {{ order.plan.predictedToken }}
   </p>
@@ -79,6 +33,7 @@ const nativeAmount = (value: string) => {
     <summary>钱包风险、费用和权限变更</summary>
     <pre>{{
       json({
+        rawQuote: order.payload.review.quote,
         fees: order.payload.review.fees,
         gas: order.payload.review.gasCheck,
         authority: order.payload.review.authorityChange,
@@ -87,3 +42,8 @@ const nativeAmount = (value: string) => {
     }}</pre>
   </details>
 </template>
+<style scoped>
+.review-value {
+  overflow-wrap: anywhere;
+}
+</style>

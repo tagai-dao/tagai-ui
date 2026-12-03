@@ -12,6 +12,7 @@ const allowed = new Set([
   "token-info",
   "price",
   "token-balance",
+  "account-core-balances",
   "prepare-trade",
   "wallet-payload",
   "receipt",

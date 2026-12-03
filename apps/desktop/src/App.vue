@@ -1,7 +1,21 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
 import TradeReview from "./components/TradeReview.vue";
-import GameStudio from "./components/GameStudio.vue";
+import TradeTicket from "./components/TradeTicket.vue";
+const tradeSeed = ref({ id: 0, token: "" });
+import StudioPane from "./components/StudioPane.vue";
+import AccountAssets from "./components/AccountAssets.vue";
+const assetRefresh = ref(0);
+const assetWalletError = ref(""),
+  historyError = ref(""),
+  historyLoading = ref(false),
+  assetWalletLoading = ref(false);
+let assetWalletRequest = 0;
+const studioTab = ref("home"),
+  studioRequest = ref({ tab: "home", id: 0 });
+function studioGo(tab: string) {
+  studioRequest.value = { tab, id: studioRequest.value.id + 1 };
+}
 import TagAIModule from "./components/TagAIModule.vue";
 const marketModule = ref("home"),
   rightModule = ref("tagcoin");
@@ -21,6 +35,29 @@ const isPreview = (row: any) => displayStatus(row) === "PREVIEW";
 const bridge = window.tagclaw;
 const runtimeAlive = ref(false);
 const walletDialog = ref(false);
+const studioAccountError = ref("");
+const desktopBusy = ref(false),
+  desktopNotice = ref("");
+async function accountAction(
+  method: string,
+  params: Record<string, unknown> = {},
+  success = "",
+) {
+  if (desktopBusy.value) return;
+  desktopBusy.value = true;
+  desktopNotice.value = "";
+  try {
+    const ok = await call(method, params);
+    if (ok !== false) {
+      desktopNotice.value = success;
+    }
+  } catch (e: any) {
+    desktopNotice.value = e.message;
+  } finally {
+    desktopBusy.value = false;
+    await reload();
+  }
+}
 const walletComponentMissing = ref(false),
   walletInstalling = ref(false);
 const searchActive = ref(false);
@@ -270,7 +307,8 @@ async function refreshWallet(): Promise<boolean> {
             : "UNAVAILABLE",
         };
         address.value = "";
-        if (!walletComponentMissing.value) error.value = e.message;
+        if (!walletComponentMissing.value && walletDialog.value)
+          error.value = e.message;
       }
       return false;
     } finally {
@@ -278,6 +316,7 @@ async function refreshWallet(): Promise<boolean> {
         walletRevision++;
         balance.value = null;
         history.value = null;
+        historyError.value = "";
       }
       walletRefreshing.value = false;
       walletRefresh = null;
@@ -374,28 +413,91 @@ function refreshOnFocus() {
     void refreshWallet();
 }
 async function navigate(value: string) {
+  if (value === "资产") assetRefresh.value++;
+  if (value === "游戏工作室") studioGo("home");
   section.value = value;
   if (value === "市场") await loadMarket();
-  if (value === "资产")
-    await guarded(async () => {
+  if (value === "资产") {
+    const request = ++assetWalletRequest;
+    assetWalletLoading.value = true;
+    assetWalletError.value = "";
+    historyError.value = "";
+    try {
       await refreshWallet();
+      if (request !== assetWalletRequest) return;
       if (wallet.value.status === "CONNECTED") {
         const revision = walletRevision,
           requestedAddress = address.value;
-        const balances = await call("wallet.balance");
-        if (revision !== walletRevision || requestedAddress !== address.value)
-          return;
-        balance.value = balances;
-        const transactions = await call("wallet.history");
-        if (revision === walletRevision && requestedAddress === address.value)
-          history.value = transactions;
+        const current = () =>
+          request === assetWalletRequest &&
+          revision === walletRevision &&
+          requestedAddress === address.value;
+        await Promise.all([
+          call("wallet.balance", {address: requestedAddress})
+            .then((v) => {
+              if (current()) balance.value = v;
+            })
+            .catch((e) => {
+              if (current()) assetWalletError.value = e.message;
+            }),
+          call("wallet.history", {address: requestedAddress})
+            .then((v) => {
+              if (current()) history.value = v;
+            })
+            .catch((e) => {
+              if (current()) historyError.value = e.message;
+            }),
+        ]);
       }
-    });
+    } catch (e: any) {
+      if (request === assetWalletRequest) assetWalletError.value = e.message;
+    } finally {
+      if (request === assetWalletRequest) assetWalletLoading.value = false;
+    }
+  }
   if (value === "技能")
     await guarded(async () => {
       skills.value = await call("skills");
     });
   await reload();
+}
+async function moreHistory() {
+  const previous = history.value,
+    cursor = previous?.nextCursor,
+    revision = walletRevision,
+    request = assetWalletRequest;
+  if (historyLoading.value || !cursor || !address.value) return;
+  historyLoading.value = true;
+  historyError.value = "";
+  const current = () =>
+    revision === walletRevision &&
+    request === assetWalletRequest &&
+    history.value === previous;
+  try {
+    const next = await call("wallet.history", { cursor, address: address.value });
+    if (current())
+      history.value = {
+        ...next,
+        transactions: [...previous.transactions, ...next.transactions],
+      };
+  } catch (e: any) {
+    if (current()) historyError.value = e.message;
+  } finally {
+    historyLoading.value = false;
+  }
+}
+const walletHistoryRows = computed(() =>
+  Array.isArray(history.value) ? history.value : history.value?.transactions,
+);
+function openWalletTx(tx: any) {
+  if (
+    String(tx.binanceChainId) !== "56" ||
+    !/^0x[0-9a-f]{64}$/i.test(tx.txHash)
+  )
+    return;
+  return guarded(() =>
+    call("external.open", { url: "https://bscscan.com/tx/" + tx.txHash }),
+  );
 }
 async function newChat() {
   const row = await call("conversation.new");
@@ -486,6 +588,23 @@ async function saveSettings() {
     await refreshWallet();
   });
 }
+async function previewTrade(input: {
+  token: string;
+  side: string;
+  amountDecimal: string;
+  slippageBps: number;
+}) {
+  if (actionBusy.value) return;
+  actionBusy.value = true;
+  try {
+    await guarded(async () => {
+      await call("order.preview", { operation: "trade", input });
+      await reload();
+    });
+  } finally {
+    actionBusy.value = false;
+  }
+}
 async function preview() {
   actionBusy.value = true;
   await guarded(async () => {
@@ -508,10 +627,16 @@ async function execute(row: any) {
   actionBusy.value = false;
 }
 async function reconcile(row: any) {
+  const revision = walletRevision;
   actionBusy.value = true;
   await guarded(async () => {
     const result = await call("order.reconcile", { id: row.id });
-    history.value = result.history || history.value;
+    if (
+      revision === walletRevision &&
+      address.value &&
+      row.from?.toLowerCase() === address.value.toLowerCase()
+    )
+      history.value = result.history || history.value;
     await reload();
   });
   actionBusy.value = false;
@@ -542,6 +667,10 @@ onMounted(async () => {
     return;
   }
   unsubscribe = bridge.subscribe((event) => {
+    if (event.type === "studio-account")
+      studioAccountError.value = event.error || "";
+    if (event.type === "studio-route") studioTab.value = event.tab;
+    if (event.type === "studio-reveal") section.value = "游戏工作室";
     if (event.type === "resume") refreshOnFocus();
     if (event.type === "delta" && event.id === current.value)
       stream.value += event.text;
@@ -594,17 +723,35 @@ onUnmounted(() => {
         ＋ 新对话 <kbd>NEW</kbd>
       </button>
       <nav>
-        <button
-          v-for="[icon, label] in sections"
-          :key="label"
-          :class="{ active: section === label }"
-          @click="guarded(() => navigate(label))"
-        >
-          <span>{{ icon }}</span>{{ label
-          }}<small v-if="label === '任务'">{{
-            state.tasks.filter((t: any) => t.status === "active").length
-          }}</small>
-        </button>
+        <template v-for="[icon, label] in sections" :key="label">
+          <button
+            :class="{ active: section === label }"
+            @click="guarded(() => navigate(label))"
+          >
+            <span>{{ icon }}</span>{{ label
+            }}<small v-if="label === '任务'">{{
+              state.tasks.filter((t: any) => t.status === "active").length
+            }}</small>
+          </button>
+          <div
+            v-if="label === '游戏工作室' && section === label"
+            class="studio-subnav"
+            aria-label="游戏工作室子菜单"
+          >
+            <button
+              v-for="[tab, name] in [
+                ['projects', '项目'],
+                ['community', '社区'],
+                ['plugins', '插件'],
+              ]"
+              :key="tab"
+              :aria-current="studioTab === tab ? 'page' : undefined"
+              @click="studioGo(tab)"
+            >
+              {{ name }}
+            </button>
+          </div>
+        </template>
       </nav>
       <div class="divider"></div>
       <div class="eyebrow">最近对话</div>
@@ -622,6 +769,23 @@ onUnmounted(() => {
         <p v-if="!recent.length">从一个想法开始。</p>
       </div>
       <div class="wallet-box">
+        <button
+          :disabled="desktopBusy"
+          @click="
+            state.desktop?.account
+              ? (settingsOpen = true)
+              : accountAction(
+                  'desktop.login',
+                  { kind: 'tagai' },
+                  '已登录 TagAI',
+                )
+          "
+        >
+          {{ state.desktop?.account?.name || "登录 TagAI 主账号" }}
+        </button>
+        <small role="status" v-if="desktopNotice && !settingsOpen">{{
+          desktopNotice
+        }}</small>
         <div>
           <i :class="{ online: wallet.status === 'CONNECTED' }"></i
           >{{
@@ -672,7 +836,9 @@ onUnmounted(() => {
           }}</span
           ><button title="暂停所有任务和 AI 操作" @click="pauseAll">
             Ⅱ 全部暂停</button
-          ><button @click="sidebar = !sidebar">▥</button>
+          ><button v-if="section !== '游戏工作室'" @click="sidebar = !sidebar">
+            ▥
+          </button>
         </div>
       </header>
       <div v-if="error" class="error-banner" role="alert">
@@ -857,8 +1023,23 @@ onUnmounted(() => {
           </div>
         </div>
       </template>
+      <StudioPane
+        v-else-if="section === '游戏工作室'"
+        :request="studioRequest"
+        :obscured="settingsOpen || walletDialog"
+        :account-name="state.desktop?.account?.name || ''"
+        :account-id="state.desktop?.account?.id"
+        :model-label="
+          state.settings.provider === 'codex'
+            ? '本机 Codex · ChatGPT 订阅'
+            : state.hasKey
+              ? state.settings.model
+              : '未配置 API Key'
+        "
+        :account-error="studioAccountError"
+        @account-settings="settingsOpen = true"
+      />
       <section v-else class="workspace">
-        <GameStudio v-if="section === '游戏工作室'" />
         <template v-if="section === '市场'"
           ><div class="section-heading">
             <div>
@@ -965,8 +1146,32 @@ onUnmounted(() => {
             </div>
             <button @click="navigate('资产')">刷新</button>
           </div>
+          <AccountAssets
+            :account-id="state.desktop?.account?.id"
+            :refresh="assetRefresh"
+            @login="
+              accountAction('desktop.login', { kind: 'tagai' }, '已登录 TagAI')
+            "
+          />
+          <section aria-label="Binance Agentic Wallet 资产">
+          <h3>Binance Agentic Wallet 资产</h3>
           <p class="mono">
-            {{ address || "连接 Binance Agentic Wallet 后查看资产" }}
+            {{ address || "未连接 Binance 钱包，不影响查看 TagAI 资产。" }}
+          </p>
+          <p v-if="assetWalletLoading" role="status">正在读取 Binance 钱包…</p>
+          <p v-if="assetWalletError" role="alert">
+            钱包刷新失败，如有余额则为上次结果。{{ assetWalletError }}
+          </p>
+          <p
+            v-if="
+              !assetWalletLoading &&
+              !assetWalletError &&
+              address &&
+              Array.isArray(balance) &&
+              !balance.length
+            "
+          >
+            当前 Binance 钱包未报告非零 BSC 资产。
           </p>
           <table v-if="Array.isArray(balance)" class="balance-table">
             <thead>
@@ -992,11 +1197,49 @@ onUnmounted(() => {
               </tr>
             </tbody>
           </table>
-          <h3>交易记录</h3>
+          </section>
+          <h3>Binance 钱包交易记录 · BNB Chain</h3>
+          <p v-if="historyError" role="alert">
+            钱包交易记录未能刷新。{{ historyError }}
+          </p>
+          <template v-if="address && Array.isArray(walletHistoryRows)">
+            <p v-if="!walletHistoryRows.length && !historyError" class="empty">
+              钱包近 90 天没有报告交易。
+            </p>
+            <div
+              v-for="(tx, i) in walletHistoryRows"
+              :key="i"
+              class="order-card"
+            >
+              <div class="card-heading">
+                <strong>{{ tx.txType || "交易" }}</strong><span>{{
+                  tx.status || "状态未知"
+                }}</span>
+              </div>
+              <p>{{ time(tx.txTime) }}</p>
+              <button
+                v-if="
+                  String(tx.binanceChainId) === '56' &&
+                  /^0x[0-9a-f]{64}$/i.test(tx.txHash)
+                "
+                @click="openWalletTx(tx)"
+              >
+                在 BscScan 核对
+              </button>
+            </div>
+            <button
+              v-if="history?.hasMore && history.nextCursor"
+              :disabled="historyLoading || assetWalletLoading"
+              @click="moreHistory"
+            >
+              {{ historyLoading ? "正在读取…" : "加载更多钱包记录" }}
+            </button>
+          </template>
+          <h3>本机 TagClaw 订单</h3>
           <div v-for="row in state.orders" :key="row.id" class="order-card">
             <div class="card-heading">
               <strong>{{ row.plan.action }}</strong><span>{{
-                row.status
+                orderStatus(displayStatus(row))
               }}</span>
             </div>
             <p>{{ time(row.createdAt) }}</p>
@@ -1069,10 +1312,6 @@ onUnmounted(() => {
               </button>
             </div>
           </div>
-          <details v-if="history">
-            <summary>钱包原始交易历史</summary>
-            <pre>{{ json(history) }}</pre>
-          </details>
           <p v-if="!state.orders.length" class="empty">
             这里将显示交易进度与结果。
           </p></template
@@ -1197,34 +1436,49 @@ onUnmounted(() => {
               {{ label }} ↗
             </button>
           </div>
-          <h3>高级协议操作</h3>
-          <select v-model="protocolOperation">
-            <option
-              v-for="value in [
-                'trade',
-                'create',
-                'ipshare',
-                'nutbox',
-                'nft',
-                'index',
-              ]"
-              :key="value"
-            >
-              {{ value }}
-            </option></select
-          ><textarea
-            class="code-input"
-            v-model="operationInput"
-            rows="10"
-            spellcheck="false"
-          ></textarea>
-          <p class="caption">
-            金额单位为原始整数：BNB 为 wei；卖出前需核对代币
-            decimals。默认示例滑点为 2%。
-          </p>
-          <button class="primary" :disabled="actionBusy" @click="preview">
-            生成钱包预览
-          </button>
+          <TradeTicket
+            :seed="tradeSeed"
+            :account="state.desktop?.account?.id"
+            :wallet="address"
+            :grant="state.desktop?.tradingWallet"
+            :busy="actionBusy || desktopBusy || loginBusy || walletRefreshing"
+            @login="
+              accountAction('desktop.login', { kind: 'tagai' }, '已登录 TagAI')
+            "
+            @connect="connect"
+            @grant="accountAction('desktop.grant', {}, '本次会话已授权交易')"
+            @preview="previewTrade"
+          />
+          <details>
+            <summary>高级协议操作（JSON）</summary>
+            <select v-model="protocolOperation">
+              <option
+                v-for="value in [
+                  'trade',
+                  'create',
+                  'ipshare',
+                  'nutbox',
+                  'nft',
+                  'index',
+                ]"
+                :key="value"
+              >
+                {{ value }}
+              </option></select
+            ><textarea
+              class="code-input"
+              v-model="operationInput"
+              rows="10"
+              spellcheck="false"
+            ></textarea>
+            <p class="caption">
+              金额单位为原始整数：BNB 为 wei；卖出前需核对代币
+              decimals。默认示例滑点为 2%。
+            </p>
+            <button class="primary" :disabled="actionBusy" @click="preview">
+              生成钱包预览
+            </button>
+          </details>
           <div
             v-for="row in state.orders.filter((o: any) => isPreview(o))"
             :key="row.id"
@@ -1271,7 +1525,7 @@ onUnmounted(() => {
         个监控 <span>·</span> 自主交易暂未开放
       </footer>
     </main>
-    <aside v-if="sidebar" class="market-panel">
+    <aside v-if="sidebar && section !== '游戏工作室'" class="market-panel">
       <div class="panel-heading">
         <strong>市场脉搏</strong><button @click="sidebar = false">×</button>
       </div>
@@ -1329,6 +1583,14 @@ onUnmounted(() => {
           <p class="mono">{{ selected.token }}</p>
           <button class="primary" @click="analyze(selected)">
             ✦ 让 AI 分析</button
+          ><button
+            v-if="/^0x[0-9a-f]{40}$/i.test(selected.token)"
+            @click="
+              tradeSeed = { id: tradeSeed.id + 1, token: selected.token };
+              navigate('发行与协议');
+            "
+          >
+            打开交易单</button
           ><button
             @click="
               newChat().then(() => {
@@ -1540,6 +1802,83 @@ onUnmounted(() => {
           <h2>模型与设置</h2>
           <button @click="settingsOpen = false">×</button>
         </div>
+        <fieldset :disabled="desktopBusy">
+          <legend>TagAI 主账号</legend>
+          <p>
+            {{
+              state.desktop?.account
+                ? state.desktop.account.name + " · #" + state.desktop.account.id
+                : "尚未登录"
+            }}
+          </p>
+          <template v-if="!state.desktop?.account">
+            <button
+              @click="
+                accountAction(
+                  'desktop.login',
+                  { kind: 'tagai' },
+                  '已登录 TagAI',
+                )
+              "
+            >
+              登录 TagAI 主账号
+            </button>
+            <button
+              @click="
+                accountAction(
+                  'desktop.login',
+                  { kind: 'login' },
+                  '已通过钱包登录 TagAI',
+                )
+              "
+            >
+              用已关联的 Binance 钱包登录
+            </button>
+          </template>
+          <template v-else>
+            <button
+              @click="
+                accountAction(
+                  'desktop.login',
+                  { kind: 'link' },
+                  '已关联 Binance 登录钱包',
+                )
+              "
+            >
+              关联 Binance 钱包用于登录
+            </button>
+            <button
+              @click="accountAction('desktop.unlink', {}, '已解除钱包登录关联')"
+            >
+              解除登录关联
+            </button>
+            <button
+              @click="accountAction('desktop.logout', {}, '已退出 TagAI')"
+            >
+              退出 TagAI
+            </button>
+            <p>
+              Agent 交易：{{
+                state.desktop.tradingWallet || "未授权"
+              }}。登录和发布游戏均不需要交易权限。
+            </p>
+            <button
+              v-if="!state.desktop.tradingWallet"
+              @click="accountAction('desktop.grant', {}, '本次会话已授权交易')"
+            >
+              授权 Agent 使用 Binance 钱包交易
+            </button>
+            <button
+              v-else
+              @click="accountAction('desktop.revoke', {}, '已撤销交易授权')"
+            >
+              撤销 Agent 交易授权
+            </button>
+          </template>
+          <p v-if="desktopBusy || desktopNotice" role="status">
+            {{ desktopBusy ? "正在处理…" : desktopNotice }}
+          </p>
+        </fieldset>
         <label
           >提供商<select v-model="provider">
             <option value="api">OpenAI · API Key</option>
