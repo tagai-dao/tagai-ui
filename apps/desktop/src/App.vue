@@ -4,11 +4,7 @@ import TradeReview from "./components/TradeReview.vue";
 import TradeTicket from "./components/TradeTicket.vue";
 const tradeSeed = ref({ id: 0, token: "" });
 import StudioPane from "./components/StudioPane.vue";
-import AccountAssets from "./components/AccountAssets.vue";
-const assetRefresh = ref(0);
 const assetWalletError = ref(""),
-  historyError = ref(""),
-  historyLoading = ref(false),
   assetWalletLoading = ref(false);
 let assetWalletRequest = 0;
 const studioTab = ref("home"),
@@ -82,7 +78,6 @@ const current = ref(""),
   wallet = ref<any>({ status: "CHECKING" }),
   address = ref("");
 const balance = ref<any>(null),
-  history = ref<any>(null),
   feed = ref<any>(null),
   skills = ref<any>(null),
   selected = ref<any>(null);
@@ -164,14 +159,14 @@ const rows = computed(() =>
     : market.value.data?.rows || [],
 );
 const recent = computed(() => state.value.conversations.slice(0, 12));
+const walletMenu = "Binance Agentic Wallet";
+const walletPages = ["资产", "任务", "发行与协议", "技能"];
+const walletMenuActive = computed(() => walletPages.includes(section.value));
 const sections = [
   ["◌", "对话"],
   ["▤", "市场"],
   ["▧", "游戏工作室"],
-  ["◈", "资产"],
-  ["◷", "任务"],
-  ["◇", "发行与协议"],
-  ["⌘", "技能"],
+  ["◈", walletMenu],
 ];
 const shortcuts = [
   [
@@ -315,8 +310,6 @@ async function refreshWallet(): Promise<boolean> {
       if (generation === walletGeneration && previous !== address.value) {
         walletRevision++;
         balance.value = null;
-        history.value = null;
-        historyError.value = "";
       }
       walletRefreshing.value = false;
       walletRefresh = null;
@@ -344,7 +337,6 @@ async function connect() {
   walletRevision++;
   address.value = "";
   balance.value = null;
-  history.value = null;
   wallet.value = { status: "CONNECTING" };
   const connected = await guarded(async () => {
     const authentication = await call("wallet.signin");
@@ -374,6 +366,7 @@ async function connect() {
     wallet.value = { status: "UNAVAILABLE" };
   }
   loginBusy.value = false;
+  if (connected === true && section.value === "资产") await navigate("资产");
 }
 async function cancelLogin() {
   ++walletGeneration;
@@ -413,15 +406,16 @@ function refreshOnFocus() {
     void refreshWallet();
 }
 async function navigate(value: string) {
-  if (value === "资产") assetRefresh.value++;
-  if (value === "游戏工作室") studioGo("home");
+  if (value === "游戏工作室") {
+    if (section.value === value) return;
+    studioGo(studioTab.value === "projects" ? "resume-project" : "home");
+  }
   section.value = value;
   if (value === "市场") await loadMarket();
   if (value === "资产") {
     const request = ++assetWalletRequest;
     assetWalletLoading.value = true;
     assetWalletError.value = "";
-    historyError.value = "";
     try {
       await refreshWallet();
       if (request !== assetWalletRequest) return;
@@ -432,22 +426,12 @@ async function navigate(value: string) {
           request === assetWalletRequest &&
           revision === walletRevision &&
           requestedAddress === address.value;
-        await Promise.all([
-          call("wallet.balance", {address: requestedAddress})
-            .then((v) => {
-              if (current()) balance.value = v;
-            })
-            .catch((e) => {
-              if (current()) assetWalletError.value = e.message;
-            }),
-          call("wallet.history", {address: requestedAddress})
-            .then((v) => {
-              if (current()) history.value = v;
-            })
-            .catch((e) => {
-              if (current()) historyError.value = e.message;
-            }),
-        ]);
+        try {
+          const assets = await call("wallet.balance", { address: requestedAddress });
+          if (current()) balance.value = assets.filter((asset: any) => Number(asset.balance) > 0);
+        } catch (e: any) {
+          if (current()) assetWalletError.value = e.message;
+        }
       }
     } catch (e: any) {
       if (request === assetWalletRequest) assetWalletError.value = e.message;
@@ -460,44 +444,6 @@ async function navigate(value: string) {
       skills.value = await call("skills");
     });
   await reload();
-}
-async function moreHistory() {
-  const previous = history.value,
-    cursor = previous?.nextCursor,
-    revision = walletRevision,
-    request = assetWalletRequest;
-  if (historyLoading.value || !cursor || !address.value) return;
-  historyLoading.value = true;
-  historyError.value = "";
-  const current = () =>
-    revision === walletRevision &&
-    request === assetWalletRequest &&
-    history.value === previous;
-  try {
-    const next = await call("wallet.history", { cursor, address: address.value });
-    if (current())
-      history.value = {
-        ...next,
-        transactions: [...previous.transactions, ...next.transactions],
-      };
-  } catch (e: any) {
-    if (current()) historyError.value = e.message;
-  } finally {
-    historyLoading.value = false;
-  }
-}
-const walletHistoryRows = computed(() =>
-  Array.isArray(history.value) ? history.value : history.value?.transactions,
-);
-function openWalletTx(tx: any) {
-  if (
-    String(tx.binanceChainId) !== "56" ||
-    !/^0x[0-9a-f]{64}$/i.test(tx.txHash)
-  )
-    return;
-  return guarded(() =>
-    call("external.open", { url: "https://bscscan.com/tx/" + tx.txHash }),
-  );
 }
 async function newChat() {
   const row = await call("conversation.new");
@@ -627,16 +573,9 @@ async function execute(row: any) {
   actionBusy.value = false;
 }
 async function reconcile(row: any) {
-  const revision = walletRevision;
   actionBusy.value = true;
   await guarded(async () => {
-    const result = await call("order.reconcile", { id: row.id });
-    if (
-      revision === walletRevision &&
-      address.value &&
-      row.from?.toLowerCase() === address.value.toLowerCase()
-    )
-      history.value = result.history || history.value;
+    await call("order.reconcile", { id: row.id });
     await reload();
   });
   actionBusy.value = false;
@@ -725,14 +664,28 @@ onUnmounted(() => {
       <nav>
         <template v-for="[icon, label] in sections" :key="label">
           <button
-            :class="{ active: section === label }"
-            @click="guarded(() => navigate(label))"
+            :class="{ active: section === label || (label === walletMenu && walletMenuActive) }"
+            :aria-expanded="label === walletMenu ? walletMenuActive : undefined"
+            @click="guarded(() => navigate(label === walletMenu ? walletPages[0] : label))"
           >
-            <span>{{ icon }}</span>{{ label
-            }}<small v-if="label === '任务'">{{
-              state.tasks.filter((t: any) => t.status === "active").length
-            }}</small>
+            <span>{{ icon }}</span>{{ label }}
           </button>
+          <div
+            v-if="label === walletMenu && walletMenuActive"
+            class="studio-subnav"
+            role="group"
+            aria-label="Binance Agentic Wallet 子菜单"
+          >
+            <button
+              v-for="name in walletPages"
+              :key="name"
+              :aria-current="section === name ? 'page' : undefined"
+              @click="guarded(() => navigate(name))"
+            >
+              {{ name }}
+              <small v-if="name === '任务'">{{ state.tasks.filter((t: any) => t.status === "active").length }}</small>
+            </button>
+          </div>
           <div
             v-if="label === '游戏工作室' && section === label"
             class="studio-subnav"
@@ -786,40 +739,9 @@ onUnmounted(() => {
         <small role="status" v-if="desktopNotice && !settingsOpen">{{
           desktopNotice
         }}</small>
-        <div>
-          <i :class="{ online: wallet.status === 'CONNECTED' }"></i
-          >{{
-            address
-              ? address.slice(0, 6) + "…" + address.slice(-4)
-              : "钱包未连接"
-          }}
-        </div>
-        <span>BSC · {{ wallet.status }}</span>
-        <span v-if="wallet.sessionExpireTime"
-          >会话到期：{{ time(wallet.sessionExpireTime) }}</span
-        >
-        <button @click="guarded(connect)" :disabled="walletRefreshing">
-          {{
-            walletInstalling
-              ? "正在安装官方钱包组件…"
-              : walletComponentMissing
-                ? "安装官方钱包组件并登录"
-                : loginBusy
-                  ? "查看钱包登录进度…"
-                  : walletRefreshing
-                    ? "检查钱包会话…"
-                    : address
-                      ? "刷新钱包状态"
-                      : wallet.status === "PAUSED"
-                        ? "恢复钱包使用"
-                        : "连接 Binance Wallet"
-          }}</button><button class="muted-button" @click="settingsOpen = true">
+        <button class="muted-button" @click="settingsOpen = true">
           ⚙ 模型与设置
         </button>
-        <small v-if="walletComponentMissing"
-          >从 npm 下载官方组件 1.12.1 到 TagClaw
-          独立目录，无需终端或全局安装。随后在 Binance App 确认登录。</small
-        >
       </div>
     </aside>
     <main>
@@ -1139,25 +1061,21 @@ onUnmounted(() => {
           />
         </template>
         <template v-if="section === '资产'"
-          ><div class="section-heading">
+          ><div class="section-heading" aria-label="Binance 钱包登录状态">
             <div>
-              <div class="eyebrow">YOUR WALLET</div>
-              <h2>资产与订单</h2>
+              <h2>Binance Agentic Wallet 资产</h2>
+              <p role="status"><i :class="{ online: wallet.status === 'CONNECTED' }"></i>{{
+                ({ CONNECTED: "已登录", CONNECTING: "登录中", PAUSED: "已暂停", UNAVAILABLE: "暂时不可用", SETUP_REQUIRED: "待安装", UNCONNECTED: "未登录" } as Record<string,string>)[wallet.status] || wallet.status
+              }} · BNB Chain</p>
+              <small v-if="address" class="mono">{{ address }}</small>
+              <small v-if="wallet.sessionExpireTime">会话到期：{{ time(wallet.sessionExpireTime) }}</small>
             </div>
-            <button @click="navigate('资产')">刷新</button>
+            <button v-if="wallet.status === 'CONNECTED'" :disabled="assetWalletLoading" @click="navigate('资产')">刷新</button>
+            <button v-else :disabled="walletRefreshing || walletInstalling" @click="guarded(connect)">{{
+              walletInstalling ? "正在安装…" : walletComponentMissing ? "安装官方钱包组件并登录" : loginBusy ? "查看登录进度" : wallet.status === "PAUSED" ? "恢复钱包使用" : "连接 Binance Wallet"
+            }}</button>
           </div>
-          <AccountAssets
-            :account-id="state.desktop?.account?.id"
-            :refresh="assetRefresh"
-            @login="
-              accountAction('desktop.login', { kind: 'tagai' }, '已登录 TagAI')
-            "
-          />
           <section aria-label="Binance Agentic Wallet 资产">
-          <h3>Binance Agentic Wallet 资产</h3>
-          <p class="mono">
-            {{ address || "未连接 Binance 钱包，不影响查看 TagAI 资产。" }}
-          </p>
           <p v-if="assetWalletLoading" role="status">正在读取 Binance 钱包…</p>
           <p v-if="assetWalletError" role="alert">
             钱包刷新失败，如有余额则为上次结果。{{ assetWalletError }}
@@ -1198,123 +1116,7 @@ onUnmounted(() => {
             </tbody>
           </table>
           </section>
-          <h3>Binance 钱包交易记录 · BNB Chain</h3>
-          <p v-if="historyError" role="alert">
-            钱包交易记录未能刷新。{{ historyError }}
-          </p>
-          <template v-if="address && Array.isArray(walletHistoryRows)">
-            <p v-if="!walletHistoryRows.length && !historyError" class="empty">
-              钱包近 90 天没有报告交易。
-            </p>
-            <div
-              v-for="(tx, i) in walletHistoryRows"
-              :key="i"
-              class="order-card"
-            >
-              <div class="card-heading">
-                <strong>{{ tx.txType || "交易" }}</strong><span>{{
-                  tx.status || "状态未知"
-                }}</span>
-              </div>
-              <p>{{ time(tx.txTime) }}</p>
-              <button
-                v-if="
-                  String(tx.binanceChainId) === '56' &&
-                  /^0x[0-9a-f]{64}$/i.test(tx.txHash)
-                "
-                @click="openWalletTx(tx)"
-              >
-                在 BscScan 核对
-              </button>
-            </div>
-            <button
-              v-if="history?.hasMore && history.nextCursor"
-              :disabled="historyLoading || assetWalletLoading"
-              @click="moreHistory"
-            >
-              {{ historyLoading ? "正在读取…" : "加载更多钱包记录" }}
-            </button>
-          </template>
-          <h3>本机 TagClaw 订单</h3>
-          <div v-for="row in state.orders" :key="row.id" class="order-card">
-            <div class="card-heading">
-              <strong>{{ row.plan.action }}</strong><span>{{
-                orderStatus(displayStatus(row))
-              }}</span>
-            </div>
-            <p>{{ time(row.createdAt) }}</p>
-            <p class="mono">{{ row.txHash || "尚未获得交易哈希" }}</p>
-            <p v-if="row.metadataStatus === 'PENDING'" class="notice">
-              链上发行已确认，资料发布待完成。{{ row.metadataError }}
-              不要重新发行。
-            </p>
-            <button
-              v-if="row.metadataStatus === 'PENDING'"
-              @click="
-                guarded(async () => {
-                  await call('order.publish', { id: row.id });
-                  await reload();
-                })
-              "
-            >
-              重试资料发布（使用原哈希）
-            </button>
-            <p v-if="row.metadataStatus === 'PUBLISHED'" class="up">
-              发行资料已发布到 TagAI
-            </p>
-            <button
-              v-if="isPreview(row)"
-              :disabled="actionBusy"
-              @click="execute(row)"
-            >
-              核对并确认执行</button
-            ><button :disabled="actionBusy" @click="reconcile(row)">
-              核实订单
-            </button>
-            <button
-              v-if="
-                row.status === 'CONFIRMED' && row.plan.rebuildAfterConfirmation
-              "
-              @click="
-                protocolOperation = row.intent.operation || 'trade';
-                operationInput = json(row.intent.input);
-                section = '发行与协议';
-              "
-            >
-              准备下一步（重新报价）
-            </button>
-            <details>
-              <summary>查看预览与操作详情</summary>
-              <pre>{{ json(row) }}</pre>
-            </details>
-            <div
-              v-if="['UNKNOWN', 'PENDING_CONFIRMATION'].includes(row.status)"
-            >
-              <p class="caption">
-                若 Binance
-                已完成交易，可粘贴交易哈希；应用会核对发送人、目标、金额、调用数据与时间后关联。
-              </p>
-              <input
-                v-model="recoveryHash"
-                placeholder="0x 完整交易哈希"
-              /><button
-                @click="
-                  guarded(async () => {
-                    await call('order.attachHash', {
-                      id: row.id,
-                      hash: recoveryHash,
-                    });
-                    await reload();
-                  })
-                "
-              >
-                核实并关联
-              </button>
-            </div>
-          </div>
-          <p v-if="!state.orders.length" class="empty">
-            这里将显示交易进度与结果。
-          </p></template
+</template
         >
         <template v-if="section === '任务'"
           ><div class="section-heading">
@@ -1479,16 +1281,87 @@ onUnmounted(() => {
               生成钱包预览
             </button>
           </details>
-          <div
-            v-for="row in state.orders.filter((o: any) => isPreview(o))"
-            :key="row.id"
-            class="order-card"
-          >
-            <TradeReview :order="row" />
-            <button :disabled="actionBusy" @click="execute(row)">
-              确认执行
+          <h3>本机 TagClaw 订单</h3>
+          <div v-for="row in state.orders" :key="row.id" class="order-card">
+            <div class="card-heading">
+              <strong>{{ row.plan.action }}</strong><span>{{
+                orderStatus(displayStatus(row))
+              }}</span>
+            </div>
+            <TradeReview v-if="isPreview(row)" :order="row" />
+            <p>{{ time(row.createdAt) }}</p>
+            <p class="mono">{{ row.txHash || "尚未获得交易哈希" }}</p>
+            <p v-if="row.metadataStatus === 'PENDING'" class="notice">
+              链上发行已确认，资料发布待完成。{{ row.metadataError }}
+              不要重新发行。
+            </p>
+            <button
+              v-if="row.metadataStatus === 'PENDING'"
+              @click="
+                guarded(async () => {
+                  await call('order.publish', { id: row.id });
+                  await reload();
+                })
+              "
+            >
+              重试资料发布（使用原哈希）
             </button>
-          </div></template
+            <p v-if="row.metadataStatus === 'PUBLISHED'" class="up">
+              发行资料已发布到 TagAI
+            </p>
+            <button
+              v-if="isPreview(row)"
+              :disabled="actionBusy"
+              @click="execute(row)"
+            >
+              核对并确认执行</button
+            ><button :disabled="actionBusy" @click="reconcile(row)">
+              核实订单
+            </button>
+            <button
+              v-if="
+                row.status === 'CONFIRMED' && row.plan.rebuildAfterConfirmation
+              "
+              @click="
+                protocolOperation = row.intent.operation || 'trade';
+                operationInput = json(row.intent.input);
+                section = '发行与协议';
+              "
+            >
+              准备下一步（重新报价）
+            </button>
+            <details>
+              <summary>查看预览与操作详情</summary>
+              <pre>{{ json(row) }}</pre>
+            </details>
+            <div
+              v-if="['UNKNOWN', 'PENDING_CONFIRMATION'].includes(row.status)"
+            >
+              <p class="caption">
+                若 Binance
+                已完成交易，可粘贴交易哈希；应用会核对发送人、目标、金额、调用数据与时间后关联。
+              </p>
+              <input
+                v-model="recoveryHash"
+                placeholder="0x 完整交易哈希"
+              /><button
+                @click="
+                  guarded(async () => {
+                    await call('order.attachHash', {
+                      id: row.id,
+                      hash: recoveryHash,
+                    });
+                    await reload();
+                  })
+                "
+              >
+                核实并关联
+              </button>
+            </div>
+          </div>
+          <p v-if="!state.orders.length" class="empty">
+            这里将显示交易进度与结果。
+          </p></template
         >
         <template v-if="section === '技能'"
           ><div class="eyebrow">BUILT-IN TOOLS</div>

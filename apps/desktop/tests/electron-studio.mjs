@@ -362,6 +362,29 @@ try {
         if (!played) await delay(150);
       }
       assert.ok(played, "The real embedded game preview must accept input");
+      // Playwright can click a live renderer even when its native surface is
+      // covered. Check the window stacking and editor-relative placement too.
+      const visiblePlayer = await app.evaluate(({ BrowserWindow }) => {
+        const children = BrowserWindow.getAllWindows()[0].contentView.children;
+        const editorIndex = children.findIndex(v => v.webContents?.getURL().includes("/dist/renderer/index.html"));
+        const playerIndex = children.findIndex(v => v.webContents?.getURL().includes("/web-game-host.html"));
+        if (editorIndex < 0 || playerIndex <= editorIndex) return false;
+        const editor = children[editorIndex].getBounds();
+        const player = children[playerIndex].getBounds();
+        return children[playerIndex].getVisible() && player.width > 0 && player.height > 0 &&
+          player.x >= editor.x && player.y >= editor.y &&
+          player.x + player.width <= editor.x + editor.width &&
+          player.y + player.height <= editor.y + editor.height;
+      });
+      assert.ok(visiblePlayer, "Game surface must be visible above the editor and within its bounds");
+      const openProject = new URL(editor.url()).hash;
+      await page.getByRole("button", { name: /◌.*对话/ }).click();
+      await page.locator(".studio-shell").waitFor({ state: "detached" });
+      await page.getByRole("button", { name: /游戏工作室/ }).click();
+      await waitPane(openProject);
+      await page.getByRole("button", { name: "发布到 TagAI", exact: true }).waitFor();
+      const game = app.context().pages().flatMap(p => p.frames()).find(f => f.url().startsWith("http://127.0.0.1:"));
+      await game.getByRole("button", { name: liveAI ? "44" : "42", exact: true }).waitFor();
     }
   }
   await page.getByRole("button", { name: "草稿工具", exact: true }).click();

@@ -90,6 +90,7 @@ try {
     });
   });
   await page.reload();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.getByRole("button", { name: /发行与协议/ }).click();
   const ticket = page.getByRole("form", { name: "BNB Chain 交易单" });
   const token = "0x" + "22".repeat(20);
@@ -105,6 +106,7 @@ try {
   assert.equal(await ticket.getByRole("status").count(), 0);
   await app.evaluate(() => globalThis.__loginFixture());
   await page.reload();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.getByRole("button", { name: /发行与协议/ }).click();
   await ticket.getByLabel("代币合约地址").fill(token);
   await ticket.getByLabel("支付数量（BNB）", { exact: true }).fill("2");

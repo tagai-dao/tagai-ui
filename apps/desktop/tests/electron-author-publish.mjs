@@ -153,30 +153,25 @@ try {
     null,
   );
   if (liveDual) {
-    await page.getByRole("button", { name: /◈.*资产/ }).click();
+    await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
     const tag = page.getByRole("region", {name: "TagAI 账户资产"});
-    await tag.getByText(sampleAddress, {exact:true}).or(tag.getByRole("alert")).first().waitFor({timeout:45000});
-    if (await tag.getByRole("alert").count()) throw Error("TagAI asset load: " + await tag.getByRole("alert").innerText());
-    const coreTable = tag.getByRole("table", {name:"TagAI 基础资产"});
-    await coreTable.locator("tbody tr").first().waitFor({timeout:45000});
-    assert.equal(await coreTable.locator("tbody tr").count(),3);
-    assert.match(await tag.innerText(),/BSC 区块 [1-9]\d+/);
+    assert.equal(await tag.count(), 0);
     const baw = page.getByRole("region", {name:"Binance Agentic Wallet 资产"});
-    await baw.getByText(/^0x[a-f0-9]{40}$/i).waitFor({timeout:45000});
-    assert.notEqual((await baw.locator("p.mono").innerText()).toLowerCase(), sampleAddress);
+    const walletAddress = page.locator("[aria-label='Binance 钱包登录状态'] .mono");
+    await walletAddress.waitFor({timeout:45000});
+    assert.notEqual((await walletAddress.innerText()).toLowerCase(), sampleAddress);
     await baw.locator(".balance-table tbody tr").first().or(baw.getByText("当前 Binance 钱包未报告非零 BSC 资产。")).first().waitFor({timeout:45000});
     assert.equal((await page.evaluate(()=>window.tagclaw.invoke("bootstrap"))).desktop.tradingWallet,null);
-    console.log("Same Electron window: TagAI fixture identity + real BSC balances at a distinct public sample address; existing Binance session returned balances, no signing or grant.");
+    console.log("Same Electron window: TagAI fixture identity; only existing Binance wallet holdings shown, no signing or grant.");
   }
   await page.evaluate(() =>
     window.tagclaw.invoke("wallet.pause", { paused: true }),
   );
   if (liveDual) {
     await page.getByRole("button", {name: "刷新", exact: true}).click();
-    await page.getByText("未连接 Binance 钱包，不影响查看 TagAI 资产。").waitFor();
-    await page.getByRole("table", {name:"TagAI 基础资产"}).waitFor({timeout:45000});
+    await page.getByRole("button", {name:"恢复钱包使用"}).waitFor();
+    assert.equal(await page.locator(".balance-table tbody tr").count(),0);
     assert.equal(await page.locator(".wallet-login:visible").count(),0);
-    console.log("Pausing Binance kept TagAI base balances visible and did not prompt for a wallet.");
   }
   console.log(
     "Actual TagAI login dialog → fixture provider completion → PKCE → native account; no trade grant.",

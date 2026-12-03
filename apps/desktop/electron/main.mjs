@@ -140,6 +140,11 @@ function createWindow() {
         "Agent 状态已保留。请退出并重新打开 TagClaw；未决交易不会自动重发。",
       );
   });
+  window.webContents.once("did-finish-load", () => {
+    // Warm the local editor only for returning creators after the shell is ready.
+    // Opening Studio explicitly retries failures and presents the actual error.
+    void ready.then(() => studio.warmExistingProjects()).catch(() => {});
+  });
   window.loadFile(path.join(root, "../dist/index.html"));
   window.on("close", (event) => {
     if (!app.isQuitting) {

@@ -20,8 +20,8 @@ try {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "" },
   });
   const p = await app.firstWindow();
-  await p.getByRole("button", { name: /◈.*资产/ }).click();
-  await p.getByRole("button", { name: "登录 TagAI 查看资产" }).waitFor();
+  await p.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
+  assert.equal(await p.getByRole("region", { name: "TagAI 账户资产" }).count(), 0);
   // Verify the successful wallet branch, not merely the existence of a tab.
   await p.waitForFunction(
     () => {
@@ -31,9 +31,7 @@ try {
         /0x[a-f0-9]{40}/i.test(main.innerText) &&
         !main.innerText.includes("正在读取 Binance 钱包") &&
         (main.querySelector(".balance-table tbody tr") ||
-          main.innerText.includes("未报告非零 BSC 资产")) &&
-        (main.innerText.includes("近 90 天没有报告交易") ||
-          main.innerText.includes("在 BscScan 核对"))
+          main.innerText.includes("未报告非零 BSC 资产"))
       );
     },
     null,
@@ -54,7 +52,7 @@ try {
   });
   assert.equal(await p.locator(".wallet-login:visible").count(), 0);
   console.log(
-    "Packaged Mac app, existing Binance session: BSC assets and wallet history rendered without TagAI login, re-pairing, signing or trade grant.",
+    "Packaged Mac app, existing Binance session: BSC assets rendered without TagAI login, re-pairing, signing or trade grant.",
   );
 } finally {
   await app?.close();

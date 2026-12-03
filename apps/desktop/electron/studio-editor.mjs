@@ -1,5 +1,12 @@
 import { WebContentsView, session } from "electron";
-import { access, mkdir, readFile, readlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  writeFile,
+} from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -212,8 +219,15 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
       throw error;
     }
   }
+  function ensureStarted() {
+    return (starting ??= start().catch((error) => {
+      starting = undefined;
+      throw error;
+    }));
+  }
   async function navigate(tab) {
-    if (!routes.has(tab) || disposed) throw new Error("无效工作室页面");
+    if ((!routes.has(tab) && tab !== "resume-project") || disposed)
+      throw new Error("无效工作室页面");
     const id = ++revision;
     if (view?.webContents.isCrashed() && service) {
       const old = view,
@@ -231,18 +245,22 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
           throw error;
         });
     }
-    starting ??= start().catch((error) => {
-      starting = undefined;
-      throw error;
-    });
-    const { wc, page } = await starting;
+    const { wc, page } = await ensureStarted();
     if (id !== revision || disposed) return;
     if (wc.getURL().split("#")[0] !== page) throw new Error("无效编辑器页面");
-    await wc.executeJavaScript(
-      "location.hash = " + JSON.stringify(routes.get(tab)),
-    );
+    const hash = new URL(wc.getURL()).hash;
+    const projectOpen = /^#\/projects\/[a-f0-9-]{36}(?:[/?]|$)/i.test(hash);
+    const target =
+      tab === "resume-project"
+        ? projectOpen
+          ? hash
+          : routes.get("projects")
+        : routes.get(tab);
+    if (hash !== target)
+      await wc.executeJavaScript("location.hash = " + JSON.stringify(target));
     applyLayout();
     if (rect) wc.focus();
+    return projectOpen && target === hash;
   }
   owner.webContents.on("did-start-loading", hide);
   owner.webContents.on("render-process-gone", hide);
@@ -251,6 +269,22 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
   return {
     layout,
     navigate,
+    async warmExistingProjects() {
+      const directory = path.join(
+        app.getPath("userData"),
+        "game-editor",
+        "data",
+        "projects",
+      );
+      const entries = await readdir(directory, { withFileTypes: true });
+      if (
+        !disposed &&
+        entries.some(
+          (entry) => entry.isDirectory() && /^[a-f0-9-]{36}$/i.test(entry.name),
+        )
+      )
+        await ensureStarted();
+    },
     currentProject() {
       const url = view?.webContents.getURL();
       return (

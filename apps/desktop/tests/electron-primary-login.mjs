@@ -57,6 +57,13 @@ try {
     await next.evaluate(() => window.tagclawLogin.challenge()),
     one,
   );
+  await next.goto("https://tagai.fun/?privy_oauth_provider=twitter&privy_oauth_state=test&privy_oauth_code=test");
+  await next.evaluate(() => history.replaceState({}, "", "/"));
+  await next.evaluate(() => history.replaceState({}, "", "/bsc/callback"));
+  // A legitimate intermediate page still cannot issue a desktop credential.
+  await assert.rejects(next.evaluate(() => window.tagclawLogin.complete("a".repeat(64))), /无效登录回调/);
+  await next.goto("https://tagai.fun/bsc/account/login");
+  assert.match(await next.evaluate(() => window.tagclawLogin.challenge()), /^[a-f0-9]{64}$/);
   await next.close();
   assert.equal(await page.locator(".wallet-login:visible").count(), 0);
   assert.equal(

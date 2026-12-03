@@ -22,6 +22,7 @@ try {
     window.tagclaw.invoke("wallet.pause", { paused: true }),
   );
   await page.reload();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.getByRole("button", { name: /发行与协议/ }).click();
   const ticket = page.getByRole("form", { name: "BNB Chain 交易单" });
   await ticket
