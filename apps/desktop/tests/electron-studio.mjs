@@ -323,6 +323,38 @@ try {
       await editor.locator(".project-frame").first().waitFor();
       await assertStudioSurface(".project-frame");
       assert.ok(editor.url().includes("/projects/" + project));
+      if (process.env.STUDIO_TEST_CODEX === "1") {
+        await page.evaluate(() => window.tagclaw.invoke("settings.save", {
+          provider: "codex", model: "gpt-4.1-mini", dailyWei: "0",
+        }));
+        const catalog = await editor.evaluate(async () => {
+          const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+          const res = await fetch(daemonUrl + "/models?runtimes=1", {
+            headers: { authorization: "Bearer " + token },
+          });
+          if (!res.ok) throw Error("Cannot read studio model catalog");
+          return res.json();
+        });
+        const ids = catalog.models.filter(m => m.provider === "codex-cli").map(m => m.id);
+        assert.ok(ids.length >= 2, "Model switching needs two subscription models");
+        if (ids.includes("gpt-6.2-sol")) assert.equal(catalog.defaultModel.id, "gpt-6.2-sol");
+        const trigger = editor.locator(".model-selector-trigger:visible").first();
+        await trigger.click();
+        const options = editor.locator('.model-picker [role=option][title^="codex-cli/"]');
+        await options.first().waitFor();
+        assert.deepEqual((await options.evaluateAll(rows => rows.map(r => r.title.slice(10)))).sort(), [...ids].sort());
+        const next = editor.locator('.model-picker [role=option][title^="codex-cli/"][aria-checked=false]').first();
+        const chosen = (await next.getAttribute("title")).slice(10);
+        await next.click();
+        await editor.waitForFunction(async (id) => {
+          const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+          const path = location.hash.slice(1).split("?")[0];
+          const res = await fetch(daemonUrl + path, {headers: {authorization: "Bearer " + token}});
+          const model = (await res.json()).settings?.model;
+          return model?.provider === "codex-cli" && model.id === id;
+        }, chosen, {timeout: 10000, polling: 250});
+        console.log("Project model options:", ids.join(", "), "saved:", chosen);
+      }
       await page
         .getByRole("button", { name: "发布到 TagAI", exact: true })
         .click();

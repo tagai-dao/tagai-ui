@@ -49,6 +49,17 @@ fs.writeFileSync(
     ) +
     `
 if (process.isMainFrame) window.addEventListener("DOMContentLoaded", () => {
+  // A project opens the upstream picker on its recent-model card. Open its
+  // own full catalog first; Back still gives access to effort and fast mode.
+  document.addEventListener("click", (event) => {
+    if (!location.hash.startsWith("#/projects/")) return;
+    const trigger = event.target.closest?.(".model-selector-trigger[aria-expanded=false]");
+    if (!trigger) return;
+    requestAnimationFrame(() => {
+      const picker = document.getElementById(trigger.getAttribute("aria-controls"));
+      picker?.querySelector("button.model-picker-more")?.click();
+    });
+  }, true);
   new MutationObserver(() => {
     const close = document.querySelector(".publish-dialog .ui-dialog-close");
     if (!close || !location.hash.startsWith("#/projects/")) return;
