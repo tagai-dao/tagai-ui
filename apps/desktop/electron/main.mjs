@@ -16,13 +16,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { validateExternalLink } from "./external-links.mjs";
+import { openTagaiLogin } from "./tagai-login.mjs";
+import { transactionReview } from "../runtime/transaction-review.mjs";
 
 import {
   caravanFolder,
   inspectProject,
   exportStudioProject,
 } from "../runtime/studio.mjs";
-import { openStudioEditor } from "./studio-editor.mjs";
+import { embeddedStudio } from "./studio-editor.mjs";
 import { playtest } from "./studio-playtest.mjs";
 import { studioField } from "../runtime/studio-edit.mjs";
 let studioFolder,
@@ -36,7 +38,7 @@ function selectStudio(folder) {
 
 const root = path.dirname(fileURLToPath(import.meta.url)),
   pending = new Map();
-let window, worker, ready, secretFile;
+let window, worker, ready, secretFile, studio;
 let workerAlive = false;
 function emitToWindow(event) {
   if (!window || window.isDestroyed() || window.webContents.isDestroyed())
@@ -48,7 +50,11 @@ function emitToWindow(event) {
   }
 }
 const methods = new Set([
+  "desktop.assets",
   "bootstrap",
+  "desktop.revoke",
+  "desktop.unlink",
+  "desktop.games",
   "settings.save",
   "market",
   "content",
@@ -116,6 +122,13 @@ function createWindow() {
     },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  studio = embeddedStudio(
+    app,
+    window,
+    () => send({ method: "studio.account", params: {} }),
+    loadKey,
+    emitToWindow,
+  );
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let rendererRecoveries = 0;
   window.webContents.on("render-process-gone", () => {
@@ -229,6 +242,7 @@ function startWorker(key) {
           ).tagclawLocalCodex,
         ) === "true",
       directory: app.getPath("userData"),
+      desktopSession: loadDesktopSession(),
       key,
       executable: process.execPath,
       walletEntry: app.isPackaged
@@ -238,6 +252,19 @@ function startWorker(key) {
   });
   ready.catch(() => {});
 }
+const desktopFile = () =>
+  path.join(app.getPath("userData"), "tagai-desktop-session.enc");
+function loadDesktopSession() {
+  try {
+    const s = JSON.parse(
+      safeStorage.decryptString(fs.readFileSync(desktopFile())),
+    );
+    return s.expiresAt > Date.now() ? s : null;
+  } catch {
+    return null;
+  }
+}
+let accountAction = false;
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", () => {
@@ -292,14 +319,8 @@ else {
           JSON.stringify(params).length > 100000
         )
           throw new Error("无效请求");
-        if (method === "studio.openEditor") {
-          const useCodex = await send({
-            method: "studio.usesCodex",
-            params: {},
-          });
-          await openStudioEditor(app, useCodex);
-          return true;
-        }
+        if (method === "studio.navigate") return studio.navigate(params.tab);
+        if (method === "studio.layout") return studio.layout(params.bounds);
         if (method === "studio.state") {
           const folder = studioFolder;
           return folder
@@ -377,6 +398,167 @@ else {
           return shell.openExternal(validateExternalLink(params.url));
         }
         await ready;
+        if (
+          [
+            "desktop.login",
+            "desktop.grant",
+            "desktop.logout",
+            "desktop.publish",
+            "desktop.unpublish",
+          ].includes(method)
+        ) {
+          if (accountAction) throw new Error("另一个账户操作正在进行");
+          accountAction = true;
+          try {
+            if (method === "desktop.logout") {
+              fs.rmSync(desktopFile(), { force: true });
+              return await send({ method, params: {} });
+            }
+            if (method === "desktop.login") {
+              let result;
+              if (!safeStorage.isEncryptionAvailable())
+                throw new Error("无法安全保存 TagAI 会话");
+              if (params.kind !== "tagai") {
+                if (!["login", "link"].includes(params.kind))
+                  throw new Error("无效登录请求");
+                const { desktop } = await send({
+                  method: "bootstrap",
+                  params: {},
+                });
+                const { address } = await send({
+                  method: "wallet.snapshot",
+                  params: {},
+                });
+                if (!address)
+                  throw new Error(
+                    "请先连接 Binance Agentic Wallet，再使用钱包登录或关联",
+                  );
+                const review = await send({
+                  method: "desktop.loginInternal",
+                  params: {
+                    kind: params.kind,
+                    expectedWallet: address.toLowerCase(),
+                  },
+                });
+                const answer = await dialog.showMessageBox(window, {
+                  message:
+                    params.kind === "link"
+                      ? "将 Binance 钱包关联为此 TagAI 账号的登录方式？"
+                      : "使用 Binance 钱包登录 TagAI？",
+                  detail: [
+                    desktop.account?.name,
+                    address,
+                    "仅签署登录消息，不授权交易。",
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                  buttons: ["取消", "确认签名"],
+                  cancelId: 0,
+                  defaultId: 0,
+                });
+                if (answer.response !== 1) {
+                  await send({
+                    method: "desktop.cancelLoginInternal",
+                    params: {},
+                  });
+                  return false;
+                }
+                result = await send({
+                  method: "desktop.confirmLoginInternal",
+                  params: { id: review.previewId },
+                });
+              } else {
+                const callback = await openTagaiLogin(window);
+                if (!callback) return false;
+                result = await send({
+                  method: "desktop.loginInternal",
+                  params: { kind: "code", ...callback },
+                });
+              }
+              if (result.token) {
+                try {
+                  fs.writeFileSync(
+                    desktopFile(),
+                    safeStorage.encryptString(JSON.stringify(result)),
+                    { mode: 0o600 },
+                  );
+                } catch {
+                  await send({ method: "desktop.logout", params: {} });
+                  throw new Error("无法保存 TagAI 登录");
+                }
+              }
+              return true;
+            }
+            const { desktop } = await send({ method: "bootstrap", params: {} });
+            if (!desktop.account) throw new Error("请先登录 TagAI 主账号");
+            if (method === "desktop.grant") {
+              const { address } = await send({
+                method: "wallet.snapshot",
+                params: {},
+              });
+              if (!address) throw new Error("请先连接 Binance Agentic Wallet");
+              const answer = await dialog.showMessageBox(window, {
+                message:
+                  "授权本次 Desktop 会话使用 Binance 钱包进行 Agent 交易？",
+                detail:
+                  desktop.account.name +
+                  " · " +
+                  address +
+                  "\n每笔交易仍需确认，可随时撤销。",
+                buttons: ["取消", "授权交易"],
+                cancelId: 0,
+                defaultId: 0,
+              });
+              if (answer.response !== 1) return false;
+              await send({
+                method: "desktop.grantInternal",
+                params: { address: address.toLowerCase() },
+              });
+              return true;
+            }
+            if (method === "desktop.unpublish") {
+              const game = await send({ method: "desktop.gameReviewInternal", params: { id: params.id } });
+              if (game.id !== params.id || game.authorId !== desktop.account.id || !/^[a-f0-9]{64}$/.test(game.version))
+                throw new Error("只能下架当前账号发布的作品");
+              const answer = await dialog.showMessageBox(window, {
+                type: "warning", message: "从 TagAI 下架此游戏？",
+                detail: [game.title, "发布账号：" + desktop.account.name + " (#" + desktop.account.id + ")",
+                  "作品页、下载和所有托管版本的试玩链接将停止提供内容。本机项目和玩家已下载的副本不受影响。"].join("\n"),
+                buttons: ["取消", "确认下架"], cancelId: 0, defaultId: 0,
+              });
+              if (answer.response !== 1) return false;
+              return await send({ method: "desktop.unpublishInternal", params: { id: game.id, version: game.version, authorId: desktop.account.id } });
+            }
+            const projectId = studio.currentProject(),
+              build = await studio.gameBuild(projectId);
+            const answer = await dialog.showMessageBox(window, {
+              message: "将此游戏发布到 TagAI？",
+              detail:
+                build.title +
+                "\n发布账号：" +
+                desktop.account.name +
+                " (#" +
+                desktop.account.id +
+                ")\n任何人都能在 TagAI 试玩和下载此游戏。",
+              buttons: ["取消", "发布到 TagAI"],
+              cancelId: 0,
+              defaultId: 0,
+            });
+            if (answer.response !== 1) return false;
+            const result = await send({
+              method: "desktop.publishInternal",
+              params: { projectId, authorId: desktop.account.id, ...build },
+            });
+            if (
+              !/^[0-9a-f]{64}$/.test(result?.id) ||
+              result.authorId !== desktop.account.id
+            )
+              throw new Error("TagAI 没有返回有效的发布回执");
+            return result.id;
+          } finally {
+            accountAction = false;
+          }
+        }
         if (method === "secret.save") {
           if (typeof params.key !== "string" || params.key.length > 1024)
             throw new Error("无效 API Key");
@@ -389,7 +571,9 @@ else {
               { mode: 0o600 },
             );
           else fs.rmSync(secretFile, { force: true });
-          return send({ type: "key", key: params.key });
+          const result = await send({ type: "key", key: params.key });
+          await studio.refreshAccount();
+          return result;
         }
         if (!methods.has(method)) throw new Error("未允许的操作");
         if (method === "bootstrap")
@@ -424,7 +608,11 @@ else {
             type: "warning",
             title: "确认链上操作",
             message: `确认执行 ${row.plan.action}？`,
-            detail: `BSC 钱包：${row.from}\n目标合约：${row.payload.transaction.to}\n原始 BNB 金额 (wei)：${row.payload.transaction.value}\n\n请核对应用中的报价、最低获得、滑点、费用、钱包模拟与权限变更。链上操作可能不可撤销。`,
+            detail:
+              transactionReview(row)
+                .map(([name, value]) => name + "：" + value)
+                .join("\n") +
+              "\n\nGas 另计。请核对钱包模拟和风险。链上操作可能不可撤销。",
             buttons: ["取消", "确认执行"],
             defaultId: 0,
             cancelId: 0,
@@ -432,7 +620,9 @@ else {
           });
           if (answer.response !== 1) throw new Error("用户取消执行");
         }
-        return send({ method, params });
+        const result = await send({ method, params });
+        if (method === "settings.save") await studio.refreshAccount();
+        return result;
       });
       powerMonitor.on("resume", () => emitToWindow({ type: "resume" }));
     })
@@ -441,7 +631,22 @@ else {
       app.quit();
     });
   app.on("activate", () => window?.show());
-  app.on("before-quit", () => {
+  let closingStudio;
+  app.on("before-quit", (event) => {
+    if (!app.isQuitting && studio?.started) {
+      event.preventDefault();
+      closingStudio ??= studio
+        .close()
+        .then(() => {
+          app.isQuitting = true;
+          app.quit();
+        })
+        .catch((error) => {
+          closingStudio = undefined;
+          dialog.showErrorBox("工作室未退出", error.message);
+        });
+      return;
+    }
     app.isQuitting = true;
     worker?.kill();
   });

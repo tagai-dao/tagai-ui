@@ -1,10 +1,9 @@
-import { execFile } from "node:child_process";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { WebContentsView, session } from "electron";
+import { access, mkdir, readFile, readlink, writeFile } from "node:fs/promises";
+import { hostname } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-import { discoverCodex } from "../runtime/codex-runtime.mjs";
-
-const exec = promisify(execFile);
+import { pathToFileURL } from "node:url";
+import { studioAccount } from "./studio-account.mjs";
 
 async function initializeSetting(file, settings) {
   try {
@@ -17,7 +16,7 @@ async function initializeSetting(file, settings) {
   }
 }
 
-export async function openStudioEditor(app, useCodex) {
+async function prepare(app) {
   const bundle = app.isPackaged
     ? path.join(process.resourcesPath, "studio/OhMyGame.app")
     : path.join(
@@ -34,41 +33,250 @@ export async function openStudioEditor(app, useCodex) {
     );
   }
   const profile = path.join(app.getPath("userData"), "game-editor");
+  // A separately running legacy editor owns its Chromium and project databases.
+  let lock;
+  try {
+    lock = await readlink(path.join(profile, "SingletonLock"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (lock) {
+    const match = /^(.*)-(\d+)$/.exec(lock);
+    let occupied = true;
+    if (match && match[1] === hostname()) {
+      try {
+        process.kill(Number(match[2]), 0);
+      } catch (error) {
+        if (error.code === "ESRCH") occupied = false;
+      }
+    }
+    if (occupied)
+      throw new Error(
+        "旧版 OhMyGame 正在使用这个工作室。请先保存项目并退出旧编辑器，再点击重试。",
+      );
+  }
   const data = path.join(profile, "data");
   await mkdir(data, { recursive: true, mode: 0o700 });
+  // Land on the actual home feed. The original setup is still available in
+  // editor settings; never overwrite an existing editor user's preference.
+  await initializeSetting(path.join(data, "onboarding.json"), {
+    version: 1,
+    status: "skipped",
+    step: "welcome",
+  });
   await initializeSetting(path.join(data, "network-settings.json"), {
     version: 1,
     mode: "auto",
     proxyUrl: "",
     noProxy: "localhost,127.0.0.1,::1",
   });
-  if (useCodex) {
-    let binaryPath;
-    try {
-      binaryPath = discoverCodex().cli;
-    } catch {
-      /* Setup remains available in the editor. */
+  return { profile, bundle };
+}
+
+const routes = new Map(
+  Object.entries({
+    home: "#/",
+    projects: "#/projects",
+    community: "#/community/games",
+    plugins: "#/plugins",
+    settings: "#/settings/general",
+  }),
+);
+
+export function embeddedStudio(app, owner, getAccount, getKey, notify) {
+  let view,
+    service,
+    starting,
+    rect,
+    revision = 0,
+    disposed = false;
+  const hide = () => layout(null);
+  function layout(bounds) {
+    rect = null;
+    if (
+      bounds &&
+      ["x", "y", "width", "height"].every((k) => Number.isFinite(bounds[k]))
+    ) {
+      const [width, height] = owner.getContentSize();
+      const zoom = owner.webContents.getZoomFactor();
+      const [x, y, w, h] = ["x", "y", "width", "height"].map((k) =>
+        Math.round(bounds[k] * zoom),
+      );
+      if (x >= 0 && y >= 0 && w > 0 && h > 0 && x < width && y < height)
+        rect = {
+          x,
+          y,
+          width: Math.min(width - x, w),
+          height: Math.min(height - y, h),
+        };
     }
-    if (binaryPath) {
-      const settings = {
-        version: 2,
-        runtimes: {
-          "codex-cli": {
-            enabled: true,
-            binaryPath,
-            permissionMode: ":workspace",
-            autoContinue: false,
-          },
+    applyLayout();
+  }
+  function applyLayout() {
+    if (!view) return;
+    if (rect) view.setBounds(rect);
+    view.setVisible(Boolean(rect && service));
+    service?.sync();
+  }
+  async function start() {
+    const { bundle, profile } = await prepare(app);
+    const css = (
+      await Promise.all(
+        ["tagclaw-palette.css", "studio-theme.css"].map((name) =>
+          readFile(new URL(name, import.meta.url), "utf8"),
+        ),
+      )
+    ).join("\n");
+    const resources = path.join(bundle, "Contents/Resources");
+    const page = pathToFileURL(
+      path.join(resources, "app.asar/dist/renderer/index.html"),
+    ).href;
+    const { mountStudio } = await import(
+      pathToFileURL(path.join(path.dirname(bundle), "embedded-host.mjs")).href
+    );
+    // Use the original editor profile so existing localStorage, cookies and preferences survive.
+    const studioSession = session.fromPath(profile);
+    view = new WebContentsView({
+      webPreferences: {
+        session: studioSession,
+        sandbox: true,
+        nodeIntegration: false,
+        contextIsolation: true,
+        preload: path.join(path.dirname(bundle), "embedded-preload.cjs"),
+      },
+    });
+    const wc = view.webContents;
+    owner.contentView.addChildView(view);
+    view.setVisible(false);
+    const pane = {
+      nativeOwner: owner,
+      webContents: wc,
+      contentView: view,
+      isDestroyed: () => wc.isDestroyed(),
+      getContentSize: () => [view.getBounds().width, view.getBounds().height],
+      getContentBounds: () => view.getBounds(),
+      getBounds: () => owner.getBounds(),
+      isMinimized: () => owner.isMinimized(),
+      isVisible: () => !!rect && owner.isVisible(),
+      show: () => owner.show(),
+      focus: () => wc.focus(),
+    };
+    const trusted = (e) =>
+      e.sender === wc &&
+      e.senderFrame === wc.mainFrame &&
+      e.senderFrame.url.split("#")[0] === page;
+    wc.ipc.on("tagclaw:review-game", (e) => {
+      if (trusted(e)) notify({ type: "studio-review-game" });
+    });
+    wc.on("did-navigate-in-page", (_event, url, top) => {
+      if (top && url.split("#")[0] === page) {
+        const tab = new URL(url).hash.split(/[/?]/)[1];
+        notify({
+          type: "studio-route",
+          tab: routes.has(tab) ? tab : "home",
+          project: /^#\/projects\/[a-f0-9-]{36}(?:[/?]|$)/i.test(
+            new URL(url).hash,
+          ),
+        });
+      }
+    });
+    wc.on("render-process-gone", () => {
+      if (!disposed)
+        notify({
+          type: "studio-crash",
+          message: "编辑器界面已停止，请重新进入游戏工作室。",
+        });
+    });
+    try {
+      service = await mountStudio({
+        mainWindow: pane,
+        owner,
+        profile,
+        resources,
+        page,
+        trusted,
+        account: studioAccount({ profile, getAccount, getKey, notify }),
+        reveal: () => {
+          owner.show();
+          notify({ type: "studio-reveal" });
         },
-      };
-      await initializeSetting(path.join(data, "agent-runtimes.json"), settings);
+      });
+      await wc.insertCSS(css);
+      return { wc, page };
+    } catch (error) {
+      await service?.stop();
+      service = undefined;
+      owner.contentView.removeChildView(view);
+      wc.close();
+      view = undefined;
+      throw error;
     }
   }
-  await exec("/usr/bin/open", [
-    "-n",
-    "-a",
-    bundle,
-    "--args",
-    "--user-data-dir=" + profile,
-  ]);
+  async function navigate(tab) {
+    if (!routes.has(tab) || disposed) throw new Error("无效工作室页面");
+    const id = ++revision;
+    if (view?.webContents.isCrashed() && service) {
+      const old = view,
+        crashed = service;
+      service = view = undefined;
+      starting = crashed
+        .stop()
+        .then(() => {
+          owner.contentView.removeChildView(old);
+          old.webContents.close();
+          return start();
+        })
+        .catch((error) => {
+          starting = undefined;
+          throw error;
+        });
+    }
+    starting ??= start().catch((error) => {
+      starting = undefined;
+      throw error;
+    });
+    const { wc, page } = await starting;
+    if (id !== revision || disposed) return;
+    if (wc.getURL().split("#")[0] !== page) throw new Error("无效编辑器页面");
+    await wc.executeJavaScript(
+      "location.hash = " + JSON.stringify(routes.get(tab)),
+    );
+    applyLayout();
+    if (rect) wc.focus();
+  }
+  owner.webContents.on("did-start-loading", hide);
+  owner.webContents.on("render-process-gone", hide);
+  for (const evt of ["show", "hide", "restore", "minimize", "resize"])
+    owner.on(evt, () => service?.sync());
+  return {
+    layout,
+    navigate,
+    currentProject() {
+      const url = view?.webContents.getURL();
+      return (
+        url &&
+        /^#\/projects\/([a-f0-9-]{36})(?:[/?]|$)/i.exec(new URL(url).hash)?.[1]
+      );
+    },
+    gameBuild(id) {
+      if (!id || id !== this.currentProject())
+        throw new Error("请先打开要发布的游戏项目");
+      return service.gameBuild(id);
+    },
+    async refreshAccount() {
+      if (starting) await starting.catch(() => {});
+      await service?.refreshAccount();
+    },
+    get started() {
+      return Boolean(starting);
+    },
+    async close() {
+      await starting?.catch(() => {});
+      if (service && !view.webContents.isCrashed())
+        await service.prepareClose();
+      disposed = true;
+      await service?.stop();
+      if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    },
+  };
 }

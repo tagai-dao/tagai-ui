@@ -1,0 +1,84 @@
+/* Theme the IDE document, never the game's canvas, artwork or iframe.
+   The upstream renderer may restore a light/warm appearance from its own
+   profile. Bind its UI roles to the host without rewriting that preference. */
+html:root,
+html:root[data-appearance] {
+  color-scheme: dark;
+  font-family: var(--tc-font);
+  --font-sans: var(--tc-font);
+  --gray-0: var(--tc-bg);
+  --gray-1: var(--tc-panel);
+  --gray-2: var(--tc-card);
+  --gray-3: var(--tc-control);
+  --gray-4: var(--tc-hover);
+  --gray-5: var(--tc-line);
+  --gray-6: #424d3a;
+  --gray-8: var(--tc-muted);
+  --gray-9: var(--tc-secondary);
+  --gray-12: var(--tc-text);
+  --color-canvas: var(--tc-bg);
+  --color-app: var(--tc-bg);
+  --color-stage: var(--tc-panel);
+  --color-surface: var(--tc-card);
+  --color-surface-raised: var(--tc-control);
+  --color-hover: var(--tc-hover);
+  --color-selected: #373020;
+  --color-segment: var(--tc-hover);
+  --color-border: var(--tc-line);
+  --color-border-strong: var(--gray-6);
+  --color-text: var(--tc-text);
+  --color-text-secondary: var(--tc-secondary);
+  --color-text-tertiary: var(--tc-muted);
+  --color-accent: var(--tc-accent);
+  --color-on-accent: var(--tc-on-accent);
+  --color-focus: var(--tc-accent);
+  --color-control-thumb: var(--tc-text);
+  --color-success: var(--tc-up);
+  --color-danger: var(--tc-down);
+  --color-warning: #efb96e;
+  --color-grid-dot: var(--tc-line);
+  --theme-accent: var(--tc-accent);
+  --theme-accent-hover: #ffad66;
+  --accent: var(--tc-accent);
+  --accent-ink: var(--tc-on-accent);
+  --menu-hover: var(--tc-hover);
+  --control-surface: var(--tc-field);
+  --scrollbar-thumb: #424d3a;
+  --scrollbar-thumb-hover: #59664f;
+  --search-border: var(--tc-line);
+  --diff-added: var(--tc-up);
+  --diff-removed: var(--tc-down);
+  --color-scrim: rgb(0 0 0 / 55%);
+  background-color: var(--tc-bg);
+}
+
+html:root .page-frame {
+  --home-surface: var(--tc-card);
+}
+html:root .page-frame > .page-sheet {
+  background-color: var(--tc-bg);
+  border-radius: 0;
+  margin: 0;
+  box-shadow: none;
+}
+html:root .ui-button-primary {
+  background-color: var(--tc-accent);
+  color: var(--tc-on-accent);
+}
+html:root .new-game-card:hover {
+  border-color: var(--tc-accent);
+}
+
+/* TagClaw supplies the top-level rail; project-specific tools stay intact. */
+.page-frame:has(> .sidebar) {
+  --sidebar-width: 0px !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  grid-template-areas: "sheet" !important;
+}
+.page-frame > .sidebar,
+.page-frame > .sidebar-resizer {
+  display: none !important;
+}
+.page-frame > .page-sheet {
+  grid-column: 1 !important;
+}

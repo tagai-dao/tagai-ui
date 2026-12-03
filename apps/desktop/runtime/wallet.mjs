@@ -26,12 +26,15 @@ export class Wallet {
     const operation = this.queue.then(async () => {
       if (signal?.aborted) throw new Error("钱包操作已取消");
       if (this.disabled)
-        throw new Error("Desktop 已暂停使用 Binance 钱包；其他应用的共享会话不受影响");
+        throw new Error(
+          "Desktop 已暂停使用 Binance 钱包；其他应用的共享会话不受影响",
+        );
       const runtime = this.binary
         ? { executable: this.executable, binary: this.binary }
         : await this.resolve();
       const network = await this.getNetwork();
       if (signal?.aborted || this.disabled) throw new Error("钱包操作已取消");
+      options?.beforeRun?.();
       return this.run(
         runtime.executable,
         [this.entry, runtime.binary, ...args, "--json"],
@@ -85,8 +88,23 @@ export class Wallet {
       options,
     );
   }
-  history() {
-    return this.call(["wallet", "tx-history", "--binanceChainId", "56"]);
+  history(cursor) {
+    if (
+      cursor != null &&
+      (typeof cursor !== "string" ||
+        !cursor.length ||
+        cursor.length > 4096 ||
+        /[\s\x00-\x1f]/.test(cursor) ||
+        cursor.startsWith("-"))
+    )
+      throw new Error("无效的钱包历史分页标记");
+    return this.call([
+      "wallet",
+      "tx-history",
+      "--binanceChainId",
+      "56",
+      ...(cursor ? ["--nextCursor", cursor] : []),
+    ]);
   }
   lock() {
     return this.call(["wallet", "tx-lock", "--binanceChainId", "56"]);
@@ -147,8 +165,11 @@ export class Wallet {
       options,
     );
   }
-  execute(requestId) {
-    return this.call(["contract-call", "execute", "--requestId", requestId]);
+  execute(requestId, options) {
+    return this.call(
+      ["contract-call", "execute", "--requestId", requestId],
+      options,
+    );
   }
 }
 export function bscAddress(result) {
@@ -158,4 +179,18 @@ export function bscAddress(result) {
   if (!/^0x[0-9a-f]{40}$/i.test(address || ""))
     throw new Error("钱包未返回 BSC 地址");
   return address;
+}
+
+// The CLI reads its active account, not an explicit address. Check on both
+// sides of the read so a switch in another app cannot relabel its results.
+export async function readForBscAddress(wallet, expected, read) {
+  if (!/^0x[0-9a-f]{40}$/i.test(expected || "")) throw new Error("刷新前需确认 Binance 钱包地址");
+  const verify = async () => {
+    if (wallet.disabled || bscAddress(await wallet.address()).toLowerCase() !== expected.toLowerCase())
+      throw new Error("Binance 钱包地址已切换，请刷新资产");
+  };
+  await verify();
+  const result = await read();
+  await verify();
+  return result;
 }

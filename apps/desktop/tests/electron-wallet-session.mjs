@@ -28,6 +28,7 @@ try {
       const state = globalThis.__walletTest;
       if (method === "bootstrap")
         return {
+          desktop: { account: { id: "12", name: "TagAI fixture" } },
           conversations: [],
           orders: [],
           tasks: [],
@@ -37,6 +38,44 @@ try {
           hasKey: false,
         };
       if (method === "market") return { data: { rows: [] } };
+      if (method === "desktop.assets")
+        return {
+          id: "12",
+          state: "ready",
+          address: "0x" + "22".repeat(20),
+          assets: [{ key: "native", symbol: "BNB", amount: "1.125" }],
+          block: 1234,
+        };
+      if (method === "wallet.balance")
+        return [
+          {
+            symbol: "BAW-fixture",
+            balance: "11.5",
+            address: "0x" + "33".repeat(20),
+            price: 0,
+          },
+        ];
+      if (method === "wallet.history") {
+        if (state.historyError) throw Error("交易记录暂不可用");
+        const more = params?.cursor === "page2";
+        return {
+          transactions: [
+            {
+              txType: more ? "TRANSFER" : "SWAP",
+              status: more ? "processing" : "confirmed",
+              txTime: "2026-12-01T12:00:00Z",
+              binanceChainId: "56",
+              txHash: "0x" + (more ? "cc" : "aa").repeat(32),
+            },
+          ],
+          nextCursor: more ? null : "page2",
+          hasMore: !more,
+        };
+      }
+      if (method === "external.open") {
+        state.lastLink = params.url;
+        return true;
+      }
       if (method === "wallet.snapshot") {
         state.snapshots++;
         const response = {
@@ -89,13 +128,46 @@ try {
     0,
   );
   // Old connected result must not override a pause made while refresh was in flight.
+  await page.getByRole("button", { name: /◈.*资产/ }).click();
+  await page.getByText("1.125", { exact: true }).waitFor();
+  assert.equal(await page.locator(".wallet-login:visible").count(), 0);
+  await application.evaluate(() => {
+    globalThis.__walletTest.status = "CONNECTED";
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page.getByText("BAW-fixture", { exact: true }).waitFor();
+  await page.getByText("SWAP", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "在 BscScan 核对" }).click();
+  assert.equal(
+    await application.evaluate(() => globalThis.__walletTest.lastLink),
+    "https://bscscan.com/tx/0x" + "aa".repeat(32),
+  );
+  await page.getByRole("button", { name: "加载更多钱包记录" }).click();
+  await page.getByText("TRANSFER", { exact: true }).waitFor();
+  assert.equal(await page.getByText("SWAP", { exact: true }).count(), 1);
+  await application.evaluate(() => {
+    globalThis.__walletTest.historyError = true;
+  });
+  await page.getByRole("button", { name: "刷新", exact: true }).click();
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "钱包交易记录未能刷新" })
+    .waitFor();
+  assert.equal(await page.getByText("BAW-fixture", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("1.125", { exact: true }).count(), 1);
+  assert.equal(
+    await application.evaluate(() => globalThis.__walletTest.signins),
+    0,
+  );
   await application.evaluate(() => {
     globalThis.__walletTest.status = "CONNECTED";
     globalThis.__walletTest.delay = true;
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
-  await page.getByRole("button", { name: "仅暂停 Desktop 使用 Binance 钱包" }).click();
+  await page
+    .getByRole("button", { name: "仅暂停 Desktop 使用 Binance 钱包" })
+    .click();
   await application.evaluate(() => {
     globalThis.__walletTest.delay = false;
     globalThis.__walletTest.release?.();

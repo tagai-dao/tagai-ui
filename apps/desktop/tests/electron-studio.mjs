@@ -1,7 +1,14 @@
 // Run after studio:prepare (development) or set TAGCLAW_EXECUTABLE to a packaged Mac app.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  realpath,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -17,32 +24,357 @@ const app = await _electron.launch({
   args: [...(executable ? [] : ["."]), "--user-data-dir=" + dir],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: "" },
 });
-let editorPid;
 try {
   const page = await app.firstWindow();
-  await page.getByRole("button", { name: /游戏工作室/ }).click();
-  await page.getByRole("button", { name: "打开 AI 游戏 IDE" }).click();
-  const suffix =
-    "/OhMyGame.app/Contents/MacOS/OhMyGame --user-data-dir=" +
-    path.join(dir, "game-editor");
-  for (let i = 0; i < 50 && !editorPid; i++) {
-    const line = execFileSync("ps", ["-axo", "pid=,command="], {
-      encoding: "utf8",
-    })
-      .split("\n")
-      .find((line) => line.trimEnd().endsWith(suffix));
-    if (line) editorPid = Number(line.trim().split(/\s+/, 1)[0]);
-    else await delay(200);
+  const paneState = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const host = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().endsWith("/dist/index.html"),
+      );
+      const view = host?.contentView.children.find((v) =>
+        v.webContents?.getURL().includes("/dist/renderer/index.html"),
+      );
+      if (!view) return null;
+      return {
+        visible: view.getVisible(),
+        bounds: view.getBounds(),
+        id: view.webContents.id,
+        windows: BrowserWindow.getAllWindows().length,
+        hash: new URL(view.webContents.getURL()).hash,
+      };
+    });
+  async function waitPane(hash) {
+    for (let i = 0; i < 350; i++) {
+      const error = await page
+        .locator(".studio-canvas [role=alert]")
+        .textContent({ timeout: 30 })
+        .catch(() => null);
+      assert.ok(!error, error);
+      const state = await paneState();
+      if (state?.visible && state.hash === hash) return state;
+      await delay(150);
+    }
+    throw new Error("Studio did not show route " + hash);
   }
-  assert.ok(
-    editorPid,
-    "Expected the bundled editor using the TagClaw test profile",
+  const oldLock = path.join(dir, "game-editor", "SingletonLock");
+  await mkdir(path.dirname(oldLock), { recursive: true });
+  await symlink(os.hostname() + "-" + process.pid, oldLock);
+  await page.getByRole("button", { name: /游戏工作室/ }).click();
+  await page.getByText(/请先保存项目并退出旧编辑器/).waitFor();
+  await unlink(oldLock);
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  const home = await waitPane("#/");
+  const editor = app
+    .context()
+    .pages()
+    .find((p) => p.url().includes("/dist/renderer/index.html"));
+  assert.ok(editor, "Expected the real IDE renderer");
+  editor.on("pageerror", (e) => console.error("Studio page error:", e.message));
+  if (process.env.STUDIO_TRACE)
+    console.log(
+      "INITIAL",
+      (await editor.locator("body").innerText()).slice(0, 550),
+    );
+  await editor.locator(".home-page").first().waitFor({ timeout: 20000 });
+  const shellColors = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement);
+    const rgb = (name) => {
+      const chip = document.createElement("span");
+      chip.style.color = root.getPropertyValue(name);
+      document.body.append(chip);
+      const color = getComputedStyle(chip).color;
+      chip.remove();
+      return color;
+    };
+    return {
+      background: root.backgroundColor,
+      text: root.color,
+      card: rgb("--card"),
+      accent: rgb("--accent"),
+    };
+  });
+  async function assertStudioSurface(selector) {
+    assert.deepEqual(
+      await editor
+        .locator(selector)
+        .first()
+        .evaluate((el) => {
+          const style = getComputedStyle(el);
+          return [style.backgroundColor, style.colorScheme];
+        }),
+      [shellColors.background, "dark"],
+    );
+  }
+  // Stored editor preferences and macOS light mode must not undo host chrome.
+  await editor.emulateMedia({ colorScheme: "light" });
+  await assertStudioSurface(".page-sheet");
+  const card = editor.locator(".new-game-card").first();
+  assert.deepEqual(
+    await card.evaluate((el) => [
+      getComputedStyle(el).backgroundColor,
+      getComputedStyle(el).color,
+    ]),
+    [shellColors.card, shellColors.text],
   );
+  await card.focus();
+  assert.equal(
+    await card.evaluate((el) => getComputedStyle(el).outlineColor),
+    shellColors.accent,
+  );
+  if (process.env.STUDIO_SCREENSHOT)
+    await editor.screenshot({ path: process.env.STUDIO_SCREENSHOT });
+  if (process.env.STUDIO_TRACE)
+    console.log(
+      "HOME",
+      (await editor.locator("body").innerText()).slice(0, 850),
+    );
+  assert.equal(home.windows, 1);
+  assert.ok(home.bounds.x > 100 && home.bounds.width > 400);
+  await page.getByRole("button", { name: "账户与设置", exact: true }).click();
+  await page.getByRole("heading", { name: "模型与设置" }).waitFor();
+  await page
+    .getByRole("button", { name: "用已关联的 Binance 钱包登录" })
+    .waitFor();
+  await page.locator(".settings .card-heading button").click();
+  // The fake key only lives in this test's temporary Desktop profile. Query the
+  // real IDE model registry, but do not send a prompt or make a paid request.
+  async function readDefaultModel() {
+    return editor.evaluate(async () => {
+      const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+      return (
+        await (
+          await fetch(daemonUrl + "/models", {
+            headers: { authorization: "Bearer " + token },
+          })
+        ).json()
+      ).defaultModel;
+    });
+  }
+  await page.evaluate(() =>
+    window.tagclaw.invoke("secret.save", {
+      key: "tagclaw-test-not-an-openai-key",
+    }),
+  );
+  const syncError = await page
+    .locator(".studio-account-error")
+    .allTextContents();
+  assert.equal(syncError.length, 0, syncError.join(";"));
+  const model = await readDefaultModel();
+  assert.equal(model?.id, "gpt-4.1-mini");
+  assert.match(model.provider, /^custom-/);
+  await page.evaluate(() =>
+    window.tagclaw.invoke("settings.save", {
+      provider: "api",
+      model: "gpt-4o-mini",
+      dailyWei: "0",
+    }),
+  );
+  assert.deepEqual(await readDefaultModel(), {
+    provider: model.provider,
+    id: "gpt-4o-mini",
+  });
+  await page.evaluate(() => window.tagclaw.invoke("secret.save", { key: "" }));
+  assert.notEqual((await readDefaultModel())?.provider, model.provider);
+  if (process.env.STUDIO_TEST_CODEX === "1") {
+    await page.evaluate(() =>
+      window.tagclaw.invoke("settings.save", {
+        provider: "codex",
+        model: "gpt-4.1-mini",
+        dailyWei: "0",
+      }),
+    );
+    assert.deepEqual(
+      await page.locator(".studio-account-error").allTextContents(),
+      [],
+    );
+    const actual = await editor.evaluate(async () => {
+      const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+      return (
+        await (
+          await fetch(daemonUrl + "/models?runtimes=1", {
+            headers: { authorization: "Bearer " + token },
+          })
+        ).json()
+      ).defaultModel;
+    });
+    assert.equal(
+      actual?.provider,
+      "codex-cli",
+      "Expected an available model from the real shared subscription",
+    );
+    await page.evaluate(() =>
+      window.tagclaw.invoke("settings.save", {
+        provider: "api",
+        model: "gpt-4.1-mini",
+        dailyWei: "0",
+      }),
+    );
+    const enabled = await editor.evaluate(async () => {
+      const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+      return (
+        await (
+          await fetch(daemonUrl + "/agent-runtimes", {
+            headers: { authorization: "Bearer " + token },
+          })
+        ).json()
+      ).find((r) => r.id === "codex-cli")?.enabled;
+    });
+    assert.equal(enabled, false);
+  }
+  // Register a tiny offline game in the isolated profile. No account, model
+  // calls, CDN template downloads, or writes to a real project are needed.
+  const fixture = path.join(dir, "fixture");
+  await mkdir(fixture);
+  await writeFile(
+    path.join(fixture, "index.html"),
+    '<button>Studio smoke</button><script type="module" src="./main.js"></script>',
+  );
+  await writeFile(
+    path.join(fixture, "main.js"),
+    "document.querySelector('button').onclick=e=>e.target.textContent=42",
+  );
+  const project = await editor.evaluate(async (workspacePath) => {
+    if (window.tagclaw) throw new Error("IDE received wallet privileges");
+    const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+    const r = await fetch(daemonUrl + "/projects", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        name: "Embedded smoke game",
+        type: "web-game",
+        workspacePath,
+      }),
+    });
+    if (!r.ok) throw new Error("Could not register test project: " + r.status);
+    return (await r.json()).id;
+  }, fixture);
+  const liveAI = process.env.STUDIO_AI_EDIT_E2E === "1";
+  const runEdit = async () => {
+    const { checkAiEdit } = await import("./studio-ai-edit.mjs");
+    await checkAiEdit({ page, editor, project, fixture });
+  };
+  if (process.env.TAGCLAW_DISTRIBUTION_E2E === "1") {
+    const artifact = async () =>
+      Buffer.from(
+        await editor.evaluate(async (id) => {
+          const { daemonUrl, token } = window.ohMyGameDesktop.runtime;
+          const r = await fetch(daemonUrl + "/projects/" + id + "/build", {
+            method: "POST",
+            headers: { authorization: "Bearer " + token },
+          });
+          if (!r.ok) throw new Error("IDE export failed " + r.status);
+          return Array.from(new Uint8Array(await r.arrayBuffer()));
+        }, project),
+      );
+    const v1 = await artifact();
+    if (process.env.TAGCLAW_UPSTREAM_PARITY === "1") {
+      const { compareUpstream } = await import("./ohmygame-parity.mjs");
+      await compareUpstream(v1);
+    }
+    if (liveAI) await runEdit();
+    else
+      await writeFile(
+        path.join(fixture, "main.js"),
+        "document.querySelector('button').onclick=e=>e.target.textContent=43",
+      );
+    const v2 = await artifact();
+    if (!liveAI)
+      await writeFile(
+        path.join(fixture, "main.js"),
+        "document.querySelector('button').onclick=e=>e.target.textContent=42",
+      );
+    const { distributionE2E } = await import("./game-distribution-e2e.mjs");
+    await distributionE2E(project, v1, v2, liveAI ? 44 : 43);
+  } else if (liveAI) await runEdit();
+  for (const [tab, hash] of [
+    ["项目", "#/projects"],
+    ["社区", "#/community/games"],
+    ["插件", "#/plugins"],
+  ]) {
+    await page.getByRole("button", { name: tab, exact: true }).click();
+    if (tab === "社区") {
+      await page
+        .locator(".studio-canvas")
+        .getByText(
+          /TagAI 游戏社区|TagAI 服务不可用|fetch failed|网络|服务暂不可用/i,
+        )
+        .first()
+        .waitFor({ timeout: 40000 });
+      assert.equal((await paneState()).visible, false);
+      continue;
+    }
+    assert.equal((await waitPane(hash)).id, home.id);
+    const selector = {
+      项目: ".projects-import-region",
+      社区: ".community-page",
+      插件: ".plugins-page",
+    }[tab];
+    await editor.locator(selector).first().waitFor();
+    await assertStudioSurface(".page-sheet");
+    if (tab === "项目") {
+      await editor
+        .getByText("Embedded smoke game", { exact: true })
+        .filter({ visible: true })
+        .first()
+        .click();
+      await editor.locator(".project-frame").first().waitFor();
+      await assertStudioSurface(".project-frame");
+      assert.ok(editor.url().includes("/projects/" + project));
+      await page
+        .getByRole("button", { name: "发布到 TagAI", exact: true })
+        .click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "请先登录 TagAI 主账号" })
+        .waitFor();
+      let played = false;
+      for (let i = 0; i < 150 && !played; i++) {
+        const start = editor.getByRole("button", {
+          name: /启动预览|Start preview/i,
+        });
+        if ((await start.isVisible()) && (await start.isEnabled()))
+          await start.click();
+        for (const p of app.context().pages())
+          for (const frame of p.frames()) {
+            if (!frame.url().startsWith("http://127.0.0.1:")) continue;
+            const gameButton = frame.getByRole("button", {
+              name: "Studio smoke",
+              exact: true,
+            });
+            if (!(await gameButton.count())) continue;
+            assert.equal(
+              await frame.evaluate(() =>
+                getComputedStyle(document.documentElement).getPropertyValue(
+                  "--tc-accent",
+                ),
+              ),
+              "",
+            );
+            await gameButton.click({ timeout: 3000 });
+            await frame
+              .getByRole("button", { name: liveAI ? "44" : "42", exact: true })
+              .waitFor();
+            played = true;
+          }
+        if (!played) await delay(150);
+      }
+      assert.ok(played, "The real embedded game preview must accept input");
+    }
+  }
+  await page.getByRole("button", { name: "草稿工具", exact: true }).click();
   await page.getByRole("button", { name: "从商队 Web 模板开始" }).click();
   await page.getByRole("button", { name: "验证当前草稿" }).click();
   await page.getByText(/3 站实测报价 4 \/ 7 \/ 10/).waitFor();
+  assert.equal((await paneState()).visible, false);
+  await page.getByRole("button", { name: "返回 IDE", exact: true }).click();
+  await waitPane("#/plugins");
+  await page.getByRole("button", { name: /▤.*市场/ }).click();
+  await page.locator(".studio-shell").waitFor({ state: "detached" });
+  assert.equal((await paneState()).visible, false);
 } finally {
-  if (editorPid) process.kill(editorPid, "SIGTERM");
   await app.close();
   await rm(dir, {
     recursive: true,

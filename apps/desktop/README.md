@@ -51,6 +51,8 @@ Feed 使用 Home 的 `/tweets/byTime`、`/tweets/byTrending` 及 `/community/tra
 
 发行时需提供 HTTPS logo URL、描述及可选链接；没有本地图片上传器。创建回执确认并核对创建人、tick、预计地址和原哈希后，自动注册 Token 元数据。注册失败会显示“链上已确认，资料发布待完成”，只用原哈希重试注册，不能重新发行。交易状态卡在原对话中持续更新，不会在广播后消失。
 
+「发行与协议 → BNB Chain 交易单」无需模型 Key。从市场的代币详情点击「打开交易单」可带入完整合约地址。未登录也能查链上参考价：界面区分现货价与参考输入量的含费买入均价，并展示区块；两者都不是实际交易的最低到账承诺。填写数量、方向和滑点后可显式授权当前钱包、生成交易预览。授权和生成预览均不会自动执行。代币精度与报价在同一固定区块上核对，禁止跨快照换算。应用内和原生确认框显示同一摘要，授权/重置额度仅展示本笔授权，不把之后的换币当作已经发生。高级协议 JSON 入口仍保留。
+
 AI 可以读取当前对话的操作账本并核实回执，依据原始意图继续授权后的下一步；发行 salt 会随原始意图保存。资产页也提供“准备下一步（重新报价）”。这些操作只生成新预览，不自动执行，也不会把其他对话的旧操作当作本次指令。
 
 交易卡按创建时间与聊天消息合并显示，不按状态更新时间移动位置。预览到期由后台持久化为 EXPIRED，前端每秒检查有效期并隐藏执行按钮；已经提交但结果未知的 UNKNOWN 订单不能被过期清除。链上确认／回滚、预览过期和未知执行结果生成独立持久化的交易状态消息，带订单关联且幂等；启动时补齐历史状态反馈。模型后续对话也会收到这些状态事件。用户正在查看历史时不会强制滚到底部。
@@ -106,8 +108,24 @@ CI 配置模板在 `ci/desktop.yml.example`。维护者可复制到仓库 `.gith
 
 ### 游戏工作室（macOS Apple Silicon）
 
-从侧栏进入「游戏工作室 → 打开 AI 游戏 IDE」。随 TagClaw 分发的 OhMyGame 在独立窗口运行，可新建项目、编辑画布、使用项目 Agent 和试玩。工程与编辑器设置保存在独立的游戏工作室配置下。设置了本机 Codex 的开发版或 local-codex 包会在首次配置编辑器时启用已发现的 Codex CLI，使用工作区权限。其他模型可在编辑器内配置。
+点击「游戏工作室」进入内嵌的编辑器。项目、画布、项目 Agent 和内嵌试玩共用 TagClaw 主窗口；「社区」读取 TagAI 游戏目录。桌面应用更新由 TagClaw 管理。
+
+工作室界面沿用 TagClaw 深色底、文字层级和橙色操作提示。宿主与 IDE 共享 `electron/tagclaw-palette.css`；`electron/studio-theme.css` 只映射编辑器界面的样式，不修改工程文件、模板封面或试玩游戏的配色。
+
+沿用旧版的 game-editor 项目和配置目录。升级前先保存并退出旧 OhMyGame；旧实例占用目录时新版会提示重试，不会强制关闭或覆盖。
+
+工作室与 Desktop 共用 TagAI 主账号和模型设置。侧栏点击「登录 TagAI 主账号」直接打开隔离的官网登录窗口；完成官网现有登录流程后自动回到 Desktop，无需复制授权码或连接 Binance。短期回执只能由发起窗口的宿主兑换。桌面会话有效期一天，由系统安全存储加密；编辑器、模型和游戏均拿不到凭据。设备上的项目、草稿、历史及偏好仍属于本机 OS 用户，不是云账号的隔离存储。资产页分别展示 TagAI 绑定地址的 BSC 快照（BNB 和已跟踪社区代币）和 Binance Agentic Wallet 报告的资产，不将两个来源相加。
+
+可在设置中关联已连接的 Binance Agentic Wallet，之后通过该钱包签署一次性 EIP-712 消息登录同一个 TagAI 账号；不依据公开地址自动合并账号。签名结果兼容 [Binance 官方消息签名流程](https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/external-sign.md)。交易需另行授权，只在本次运行、当前账号和指定钱包下有效；注销、撤销或暂停将使待执行预览失效。每笔交易仍需原生确认。
+
+新对话默认使用宿主所选模型。local-codex 内测包核对本机 Codex 的同一 CLI 配置和订阅状态，默认限工作区、不自动继续。API 模式使用当前模型名和宿主已加密保存的 Key：工作室只获得本次进程有效的本机模型访问凭据，不能读取真实 Key。保存宿主设置后会刷新工作室模型目录；已有项目中手动选择的模型不会被改写。工作室自己的画布、插件等由「编辑器偏好」设置。
 
 开发者执行 `npm run studio:prepare` 可下载并校验固定的 macOS arm64 发行包。`npm start` 和 Mac 打包流程也会准备该依赖。下载缓存位于被 Git 忽略的 `.local/studio-runtime`。源代码及许可证信息随安装包提供，见 resources/studio。使用 `npm run test:studio` 验证开发版入口，指定 `TAGCLAW_EXECUTABLE` 可验证打包产物。
 
-「选择 Godot 工程」和商队模板提供轻量草稿、试玩与 ZIP 导出。完整游戏开发使用「打开 AI 游戏 IDE」。社区插件当前输出分发草稿。
+项目的「发布到 TagAI」只提交 Web 构建 ZIP，不提交工程目录、钱包或密钥。收到 TagAI 的发布回执后才能打开作品页；同一作者重新发布同一项目更新原链接。作品页支持下载和匿名浏览器试玩。每个构建使用独立来源，不能调用 Desktop 接口；构建上限 4 MiB、展开上限 24 MiB。目前支持静态单人 Web 游戏，不代表云存档、多人或所有引擎导出均已兼容。草稿工具的 ZIP 导出仍是本地操作。
+
+联调需同时部署网页的 `/bsc/account/login`（旧桌面入口 `/bsc/desktop-account` 保留为别名）与 `/bsc/games/:id`、tiptag-api 的 `/tagclaw/desktop`，执行迁移 `migrations/tagclaw_desktop.sql`，并提供支持 GETDEL 的 Redis（6.2+）。登录页直接展示 TagAI 的 Twitter/邮箱组件；旧站退回通用首页或 Blinks 时，桌面不展示该窗口。游戏公开上传默认关闭，经运维审核再设置 TAGCLAW_GAME_PUBLISH=1；反向代理和 MySQL max_allowed_packet 必须允许对应的请求大小。正式开放前制定容量、内容审核与下架策略。
+
+试玩另需独立的非 tagai.fun 站点，配置通配 DNS/TLS；子域仅反代隔离播放器，不转发到 TagAI API，不设置身份 cookie。用 Node 22.13+ 运行 tiptag-api 的 `TAGCLAW_GAME_PLAYER_DOMAIN=<播放器域> node server/game-player.js`（默认监听 127.0.0.1:4391，保留 Host），前端以相同的 `VITE_TAGCLAW_GAME_PLAYER_DOMAIN` 构建。未配置播放器域、旧版无验证构建时，作品页只提供下载。
+
+真实编辑器对照和浏览器分发测试：两个仓库并列且已安装依赖、运行 `npm run build` 后，在 desktop 目录执行 `TAGCLAW_UPSTREAM_PARITY=1 TAGCLAW_DISTRIBUTION_E2E=1 npm run test:studio`。此项需要本机 Chrome 和已校验的原版编辑器；不使用生产账号、授权交易或上传到生产。

@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { accountAssets } from "./account-assets.mjs";
+import {
+  DesktopIdentity,
+  request as desktopRequest,
+} from "./desktop-identity.mjs";
 import { Store } from "./store.mjs";
 import { TagAI } from "./api.mjs";
-import { Wallet, bscAddress } from "./wallet.mjs";
+import { Wallet, bscAddress, readForBscAddress } from "./wallet.mjs";
 import { validateProxySettings } from "./wallet-runtime.mjs";
 import { createProtocol } from "./protocol.mjs";
 import { Orders } from "./orders.mjs";
@@ -33,7 +38,15 @@ export class Service {
     this.key = "";
     this.emit = emit;
     this.orders = new Orders(this.store, this.wallet, this.protocol, emit);
+    this.identity = new DesktopIdentity(this.wallet, () =>
+      this.orders.invalidatePreviews("TagAI 账号或 Agent 交易授权已变化"),
+    );
+    this.orders.authorizeTrade = (address) =>
+      this.identity.requireTrade(address);
+    this.orders.checkTradeGrant = (address) =>
+      this.identity.checkGrant(address);
     this.orders.recover();
+    this.orders.invalidatePreviews("重启后需重新授权和预览");
     this.tasks = new Tasks(this.store, this.api, emit);
     this.agent = new Agent({
       codexEnabled: dependencies.codexEnabled === true,
@@ -128,6 +141,79 @@ export class Service {
   }
   async invoke(method, p = {}) {
     switch (method) {
+      case "desktop.assets":
+        return accountAssets(this.identity, fetch, (address) =>
+          this.protocol("account-core-balances", { address }, { timeoutMs: 15000 }));
+      case "desktop.confirmLoginInternal":
+        return this.identity.confirm(p.id);
+      case "desktop.cancelLoginInternal":
+        this.identity.pendingLogin = null;
+        return true;
+      case "desktop.games":
+        if (p.mine === true) {
+          const s = await this.identity.verified();
+          return desktopRequest("/games?mine=1", { token: s.token });
+        }
+        return desktopRequest("/games");
+      case "desktop.gameReviewInternal": {
+        if (!/^[a-f0-9]{64}$/.test(p.id)) throw new Error("无效的作品编号");
+        return desktopRequest("/games/" + p.id);
+      }
+      case "desktop.unpublishInternal": {
+        const s = await this.identity.verified();
+        if (s.account.id !== p.authorId || !/^[a-f0-9]{64}$/.test(p.id) || !/^[a-f0-9]{64}$/.test(p.version))
+          throw new Error("下架账号或作品已变更，请重新确认");
+        return desktopRequest("/games/" + p.id, {
+          method: "DELETE", token: s.token, headers: { "if-match": '"' + p.version + '"' },
+        });
+      }
+      case "desktop.loginInternal":
+        return this.identity.authenticate(
+          p.kind,
+          p.code,
+          p.expectedWallet,
+          p.verifier,
+        );
+      case "desktop.grantInternal":
+        return this.identity.allowTrade(p.address);
+      case "desktop.revoke":
+        this.identity.grant = null;
+        this.identity.changed();
+        return true;
+      case "desktop.unlink": {
+        const s = await this.identity.verified();
+        return desktopRequest("/wallet", { method: "DELETE", token: s.token });
+      }
+      case "desktop.logout": {
+        const token = this.identity.session?.token;
+        this.identity.replace(null);
+        if (token)
+          await desktopRequest("/session", { method: "DELETE", token });
+        return true;
+      }
+      case "desktop.publishInternal": {
+        const s = await this.identity.verified();
+        if (s.account.id !== p.authorId) throw new Error("发布账号已切换");
+        return desktopRequest("/games/" + encodeURIComponent(p.projectId), {
+          method: "POST",
+          token: s.token,
+          headers: {
+            "content-type": "application/zip",
+            "x-game-title": encodeURIComponent(p.title),
+          },
+          body: p.bytes,
+        });
+      }
+      case "studio.account": {
+        const settings = this.store.get("settings", "main") || {};
+        if (settings.provider === "codex" && !this.agent.codexEnabled)
+          throw new Error("此版本未启用本机 Codex");
+        return {
+          provider: settings.provider === "codex" ? "codex" : "api",
+          model: settings.model || "gpt-4.1-mini",
+          hasKey: !!this.key,
+        };
+      }
       case "studio.usesCodex":
         return (
           this.agent.codexEnabled &&
@@ -137,6 +223,7 @@ export class Service {
         this.orders.expirePreviews();
         return {
           orderEvents: this.store.list("order_event"),
+          desktop: this.identity.state(),
           settings: this.store.get("settings", "main") || {
             model: "gpt-4.1-mini",
           },
@@ -230,6 +317,10 @@ export class Service {
           status.status === "CONNECTED" ? await this.wallet.settings() : {};
         if (this.wallet.disabled) return { status: "PAUSED", address: "" };
         const identity = address.toLowerCase();
+        if (this.identity.grant && this.identity.grant !== identity) {
+          this.identity.grant = null;
+          this.identity.changed();
+        }
         if (this.walletIdentity !== null && this.walletIdentity !== identity)
           this.orders.invalidatePreviews(
             "钱包身份或连接状态已改变，请重新预览",
@@ -249,6 +340,7 @@ export class Service {
         if (typeof p.paused !== "boolean") throw new Error("无效钱包暂停状态");
         this.wallet.cancelLogin();
         this.wallet.disabled = p.paused;
+        this.identity.grant = null;
         this.orders.invalidatePreviews(
           "Desktop 使用 Binance 钱包的状态已变更，请重新预览",
         );
@@ -262,9 +354,9 @@ export class Service {
       case "wallet.address":
         return this.wallet.address();
       case "wallet.balance":
-        return this.wallet.balance();
+        return readForBscAddress(this.wallet, p.address, () => this.wallet.balance());
       case "wallet.history":
-        return this.wallet.history();
+        return readForBscAddress(this.wallet, p.address, () => this.wallet.history(p?.cursor));
       case "wallet.settings":
         return this.wallet.settings();
       case "wallet.signin":
@@ -272,6 +364,7 @@ export class Service {
       case "wallet.verify":
         return this.wallet.verify(p.qrCodeId);
       case "wallet.signout":
+        this.identity.grant = null;
         this.orders.invalidatePreviews("钱包会话已退出，请重新预览");
         return this.wallet.signout();
       case "order.preview":

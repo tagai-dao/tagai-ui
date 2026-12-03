@@ -22,8 +22,10 @@ import SearchBar from "@/components/common/SearchBar.vue";
 import LanguageSwitcher from "@/components/common/LanguageSwitcher.vue";
 import ChainSwitcher from "@/components/common/ChainSwitcher.vue";
 import { clearBlinkLoginReturn, takeBlinkLoginReturn } from '@/utils/blinkLoginReturn'
+import { isDesktopLoginPath } from '@/utils/desktopLogin'
 
 const router = useRouter();
+const pendingReturn = () => sessionStorage.getItem('login-redirect')
 const accStore = useAccountStore();
 const { updateVPOP } = useAccount();
 const privyStore = usePrivyStore();
@@ -81,7 +83,7 @@ const finishNewLoginIfNeeded = () => {
   const legacyReturn = localStorage.getItem('current-route')
   localStorage.removeItem('current-route')
   const gameReturn = guardRedirect && /^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(guardRedirect) ? guardRedirect : null
-  router.replace(gameReturn || blinkReturn || guardRedirect || legacyReturn || '/')
+  router.replace((isDesktopLoginPath(guardRedirect) && guardRedirect) || gameReturn || blinkReturn || guardRedirect || legacyReturn || '/')
 }
 
 // 只有当推特登录和钱包准备好了才需要设置钱包或者新绑定钱包
@@ -145,6 +147,13 @@ const setWallet = async () => {
 }
 
 const handleReactLoginError = async (error?: any) => {
+  const desktopReturn = sessionStorage.getItem('login-redirect')
+  if (isDesktopLoginPath(desktopReturn)) {
+    sessionStorage.setItem('desktop-login-retry', '1')
+    if (router.currentRoute.value.path !== desktopReturn) await router.replace(desktopReturn!)
+    else emitter.emit('desktopLoginFailed')
+    return
+  }
   // 透出后端真实错误（auth.js 各拒绝分支均返回 {error} + 业务码 301），
   // 否则只有写死的 Please try again，无法定位问题
   const serverMsg = typeof error === 'string'
@@ -225,7 +234,8 @@ onMounted( () => {
     <main class="w-full h-full">
       <!-- A single route outlet serves both breakpoints. CSS-hidden outlets still
            mount pages and used to race each other when refreshing shared lists. -->
-      <div class="flex h-full">
+      <router-view v-if="$route.name === 'desktop-login' || ($route.name === 'privy-callback' && isDesktopLoginPath(pendingReturn()))" />
+      <div v-else class="flex h-full">
         <!-- 左侧边栏 - 根据路由 meta 控制显示 -->
         <div v-if="$route.meta.tabBar !== false" class="hidden web:flex">
           <LeftSidebar />

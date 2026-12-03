@@ -2,3 +2,6 @@ TagClaw Desktop includes the OhMyGame editor by WhiteTowerAI.
 Release: v0.0.0-beta.5.12 (macOS arm64)
 Source: https://github.com/WhiteTowerAI/ohmygame/tree/v0.0.0-beta.5.12
 The upstream application bundle is distributed unmodified. See LICENSE and the third-party notices in the bundle.
+TagClaw adapts the pinned desktop composition, window and preview modules for
+an embedded editor. Generated derivatives live beside the original bundle;
+see ci/embed-studio.cjs and ci/studio-host.inc for the changes.

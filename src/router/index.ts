@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { resolveCoinTab } from '@/utils/coinTabs'
+import { isDesktopLoginPath } from '@/utils/desktopLogin'
 const HomeView = () => import('../views/HomeView.vue')
 import { useAccountStore } from '@/stores/web3'
 import { useModalStore, useStateStore } from '@/stores/common'
@@ -28,6 +29,18 @@ const router = createRouter({
   // @ts-ignore
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
+    {
+      path: '/:chain(bsc)/account/login',
+      alias: '/:chain(bsc)/desktop-account',
+      name: 'desktop-login',
+      component: () => import('@/views/DesktopAccount.vue'),
+      meta: { tabBar: false, topBar: false },
+    },
+    {
+      path: '/:chain(bsc)/games/:id',
+      component: () => import('@/views/DesktopGame.vue'),
+      meta: { tabBar: false, topBar: true },
+    },
     {
       path: `${chainPrefix}/:commerceid?`,
       name: 'home',
@@ -202,7 +215,7 @@ router.beforeEach(async (to, from, next) => {
   // A pending game login returns to the existing callback page, even when Privy sends it to /.
   const gameReturn = sessionStorage.getItem('login-redirect')
   if (to.name !== 'privy-callback' && gameReturn &&
-      /^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(gameReturn) &&
+      (/^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(gameReturn) || isDesktopLoginPath(gameReturn)) &&
       to.query.privy_oauth_code && to.query.privy_oauth_state && to.query.privy_oauth_provider === 'twitter') {
     next({ name: 'privy-callback', params: { chain: gameReturn.split('/')[1] }, query: to.query, replace: true })
     return

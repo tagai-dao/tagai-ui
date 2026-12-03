@@ -32,6 +32,7 @@
     "vue": "3.5.46"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@vitejs/plugin-vue": "6.0.2",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",

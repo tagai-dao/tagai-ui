@@ -1,0 +1,19 @@
+/* Shared by the Vue shell and the isolated studio renderer. */
+:root {
+  --tc-bg: #111310;
+  --tc-panel: #151813;
+  --tc-card: #1a2115;
+  --tc-field: #1b1f18;
+  --tc-control: #20251d;
+  --tc-hover: #2a3125;
+  --tc-line: #292e26;
+  --tc-text: #eceee8;
+  --tc-secondary: #a9b29f;
+  --tc-muted: #858d80;
+  --tc-accent: #ff983e;
+  --tc-on-accent: #17140f;
+  --tc-up: #65cd8b;
+  --tc-down: #fa7771;
+  --tc-font:
+    Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+}

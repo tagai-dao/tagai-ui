@@ -153,8 +153,31 @@ try {
       status: "PREVIEW",
       fingerprint: "test-fingerprint",
       from: "0x" + "11".repeat(20),
-      plan: { action: "test-only" },
-      payload: { transaction: { to: "0x" + "22".repeat(20), value: "0" } },
+      plan: {
+        action: "approve-agent-wrapper",
+        token: "0x" + "22".repeat(20),
+        tradeUnits: {
+          side: "sell",
+          token: {
+            address: "0x" + "22".repeat(20),
+            decimals: 6,
+            symbol: "TEST",
+          },
+        },
+      },
+      payload: {
+        review: { quote: { minimumOut: "999" } },
+        rebuildAfterConfirmation: true,
+        transaction: {
+          to: "0x" + "22".repeat(20),
+          value: "0",
+          data:
+            "0x095ea7b3" +
+            "0".repeat(24) +
+            "33".repeat(20) +
+            (1250000).toString(16).padStart(64, "0"),
+        },
+      },
       preview: { requestId: "not-real" },
     };
     db.prepare("INSERT INTO documents VALUES(?,?,?,?)").run(
@@ -165,8 +188,9 @@ try {
     );
     db.close();
     globalThis.__tagclawNativeConfirmCalls = 0;
-    dialog.showMessageBox = async () => {
+    dialog.showMessageBox = async (_parent, options) => {
       globalThis.__tagclawNativeConfirmCalls++;
+      globalThis.__tagclawReviewDetail = options.detail;
       return { response: 0 };
     };
   });
@@ -182,6 +206,12 @@ try {
     }
   });
   assert.match(rejected, /用户取消/);
+  const review = await application.evaluate(
+    () => globalThis.__tagclawReviewDetail,
+  );
+  assert.ok(review.includes("被授权地址：0x" + "33".repeat(20)));
+  assert.ok(review.includes("授权额度：1.25 TEST (ERC20)"));
+  assert.ok(!review.includes("最低获得："));
   assert.equal(
     await application.evaluate(() => globalThis.__tagclawNativeConfirmCalls),
     1,
