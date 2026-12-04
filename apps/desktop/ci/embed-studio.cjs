@@ -11,6 +11,9 @@ fs.cpSync(
   path.join(dest, "tagclaw-plugins"),
   { recursive: true },
 );
+// Use the Desktop tool schemas for both the worker and the editor plugin.
+const { execFileSync } = require("node:child_process");
+execFileSync(process.execPath, [path.join(__dirname,"studio-wallet-plugin.mjs"), path.join(dest,"tagclaw-plugins/wallet")]);
 const resources = "OhMyGame.app/Contents/Resources";
 const root = "./" + resources + "/app.asar/dist/desktop/";
 function source(name, digest, extension = "js") {

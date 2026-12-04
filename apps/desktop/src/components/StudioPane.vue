@@ -3,13 +3,14 @@ import { ref, onMounted, onBeforeUnmount, watch, nextTick } from "vue";
 import GameStudio from "./GameStudio.vue";
 const props = defineProps<{
   request: { tab: string; id: number };
+  preferencesOnly?: boolean;
   obscured: boolean;
   accountName: string;
   accountId?: string;
   modelLabel: string;
   accountError: string;
 }>();
-defineEmits<{ accountSettings: [] }>();
+const emit = defineEmits<{ accountSettings: []; preferences: [] }>();
 const pane = ref<HTMLElement>(),
   loading = ref(true),
   failure = ref(""),
@@ -123,6 +124,8 @@ onMounted(() => {
   window.addEventListener("resize", layout);
   unsubscribe = window.tagclaw.subscribe((e) => {
     if (e.type === "studio-route") {
+      if (e.accountPage) emit("accountSettings");
+      else if (e.tab === "settings" && !props.preferencesOnly) emit("preferences");
       project.value = !!e.project;
       if (e.tab === "community" && !community.value) void open("community");
     }
@@ -144,11 +147,11 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="studio-shell">
-    <div class="studio-tools">
+    <div v-if="!preferencesOnly" class="studio-tools">
       <span class="studio-identity"
         >TagAI · {{ accountName || "未登录" }} · {{ modelLabel }}</span
       >
-      <button @click="$emit('accountSettings')">账户与设置</button>
+      <button @click="$emit('preferences')">设置</button>
       <button
         v-if="project && !community"
         :disabled="publishing"
@@ -159,7 +162,6 @@ onBeforeUnmount(() => {
       <button v-if="receipt" @click="gameLink(receipt)">
         已发布 · 查看 TagAI 作品
       </button>
-      <button @click="open('settings')">编辑器偏好</button>
       <button @click="drafts = !drafts">
         {{ drafts ? "返回 IDE" : "草稿工具" }}
       </button>

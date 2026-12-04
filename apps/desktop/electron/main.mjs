@@ -56,13 +56,13 @@ const methods = new Set([
   "desktop.unlink",
   "desktop.games",
   "settings.save",
+  "settings.wallet",
   "market",
   "content",
   "feed",
   "search",
   "detail",
   "conversation.new",
-  "chat",
   "chat.cancel",
   "wallet.status",
   "wallet.install",
@@ -128,6 +128,7 @@ function createWindow() {
     () => send({ method: "studio.account", params: {} }),
     loadKey,
     emitToWindow,
+    params => send({method:"studio.toolInternal",params}),
   );
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let rendererRecoveries = 0;
@@ -324,6 +325,18 @@ else {
           JSON.stringify(params).length > 100000
         )
           throw new Error("无效请求");
+        if (method === "studio.agentModels") return studio.agentModels();
+        if (method === "studio.selectAgent") return studio.selectAgent(params);
+        if (method === "studio.enableWalletTools") return studio.enableWalletTools();
+        if (method === "studio.chat") {
+          if (typeof params.text !== "string" || !params.text.trim() || params.text.length > 16000) throw Error("无效消息");
+          const row = await send({method:"studio.conversationInternal",params:{id:params.id}});
+          const route = row.studioRoute || await studio.createChat(row.id);
+          if (!row.studioRoute) await send({method:"studio.conversationInternal",params:{id:row.id,route,text:params.text}});
+          const history = !row.studioRoute && row.messages.length ? row.messages.filter(m=>m.role==="user"||m.role==="assistant").slice(-20).map(m=>({role:m.role,text:m.text})):null;
+          await studio.prompt(route,history ? "旧对话记录（仅供参考）："+JSON.stringify(history).slice(-20000)+"\n当前请求："+params.text : params.text);
+          return route;
+        }
         if (method === "studio.navigate") return studio.navigate(params.tab);
         if (method === "studio.layout") return studio.layout(params.bounds);
         if (method === "studio.state") {
@@ -371,14 +384,7 @@ else {
           )
             throw new Error("源工程已更新，请重新选择");
           await ready;
-          const value = await send({
-            method: "studio.model",
-            params: {
-              ...field,
-              value: last?.value ?? field.value,
-              request: params.request,
-            },
-          });
+          const value = await studio.editField(field, last?.value ?? field.value, params.request);
           if (revision !== studioRevision)
             throw new Error("工程已切换，请重新提交");
           const edit = { ...field, original: field.value, value };
@@ -509,15 +515,16 @@ else {
                   desktop.account.name +
                   " · " +
                   address +
-                  "\n每笔交易仍需确认，可随时撤销。",
-                buttons: ["取消", "授权交易"],
+                  "\n逐笔确认：在 Desktop 确认每笔交易。自主现货交易：Agent 可执行已预览的买卖，遵守钱包与 BNB 支出限额。BNB 限额不限制代币卖出数量。授权可随时撤销。",
+                buttons: ["取消", "逐笔确认", "允许本次会话自主现货交易"],
                 cancelId: 0,
                 defaultId: 0,
               });
-              if (answer.response !== 1) return false;
+              if (![1,2].includes(answer.response)) return false;
+              await studio.enableWalletTools();
               await send({
                 method: "desktop.grantInternal",
-                params: { address: address.toLowerCase() },
+                params: { address: address.toLowerCase(), autonomous: answer.response === 2 },
               });
               return true;
             }
@@ -626,6 +633,7 @@ else {
           if (answer.response !== 1) throw new Error("用户取消执行");
         }
         const result = await send({ method, params });
+        if (method === "pauseAll") await studio.pauseAgents();
         if (method === "settings.save") await studio.refreshAccount();
         return result;
       });

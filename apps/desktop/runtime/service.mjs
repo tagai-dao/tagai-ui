@@ -175,7 +175,7 @@ export class Service {
           p.verifier,
         );
       case "desktop.grantInternal":
-        return this.identity.allowTrade(p.address);
+        return this.identity.allowTrade(p.address, p.autonomous === true);
       case "desktop.revoke":
         this.identity.grant = null;
         this.identity.changed();
@@ -203,6 +203,35 @@ export class Service {
           },
           body: p.bytes,
         });
+      }
+      case "studio.conversationInternal": {
+        const row = this.store.get("conversation", p.id);
+        if (!row) throw Error("找不到对话");
+        if (p.route) return this.store.put("conversation", {...row, studioRoute:p.route, title:row.title === "新对话" ? p.text.slice(0,32) : row.title});
+        return row;
+      }
+      case "studio.toolInternal": {
+        const conversationId = "studio:" + p.scope;
+        if (p.name === "execute_trade") {
+          const row = this.store.get("order", p.input.id);
+          if (!row || row.conversationId !== conversationId || row.intent.operation !== "trade")
+            throw Error("只能执行本项目已预览的现货交易");
+          const authorize = () => {
+            if (!this.identity.autonomous || !this.identity.grant) throw Error("请在 Binance Agentic Wallet 开启本次会话自主交易，或手动确认订单");
+            this.identity.checkGrant(row.from);
+          };
+          authorize();
+          return this.orders.execute(row.id, p.input.fingerprint, authorize);
+        }
+        return this.tool(p.name,p.input,undefined,{conversationId});
+      }
+      case "settings.wallet": {
+        if (!/^\d{1,30}$/.test(p.dailyWei || "")) throw Error("无效 BNB 预算");
+        const old = this.store.get("settings","main") || {};
+        const proxy = validateProxySettings(p);
+        if (proxy.walletProxyMode !== old.walletProxyMode || proxy.walletProxyUrl !== old.walletProxyUrl)
+          this.orders.invalidatePreviews("钱包网络设置已变更，请重新预览");
+        return this.store.put("settings",{...old,id:"main",dailyWei:p.dailyWei,...proxy});
       }
       case "studio.account": {
         const settings = this.store.get("settings", "main") || {};
@@ -298,8 +327,6 @@ export class Service {
           title: "新对话",
           messages: [],
         });
-      case "studio.model":
-        return this.agent.editGame(p);
       case "chat":
         return this.agent.chat(p.id, p.text);
       case "chat.cancel":
@@ -384,6 +411,7 @@ export class Service {
         this.tasks.stopped = false;
         return this.tasks.set(p.id, p.status);
       case "pauseAll":
+        if (this.identity.autonomous) { this.identity.grant = null; this.identity.changed(); }
         this.tasks.pauseAll();
         for (const id of this.agent.runs.keys()) this.agent.cancel(id);
         return true;

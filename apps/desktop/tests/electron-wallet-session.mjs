@@ -147,7 +147,8 @@ try {
     globalThis.__walletTest.delay = true;
   });
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
+  await page.getByRole("button", { name: "⚙ 设置" }).click();
+  await page.getByRole("navigation", {name:"设置分类"}).getByRole("button",{name:"Binance Agentic Wallet",exact:true}).click();
   await page
     .getByRole("button", { name: "仅暂停 Desktop 使用 Binance 钱包" })
     .click();

@@ -82,3 +82,7 @@ html:root .new-game-card:hover {
 .page-frame > .page-sheet {
   grid-column: 1 !important;
 }
+
+/* Desktop supplies the shared settings navigation around this native pane. */
+.page-sheet:has(> .page-aside .settings-nav) { grid-template-columns: minmax(0, 1fr); }
+.page-aside:has(.settings-nav) { display: none; }

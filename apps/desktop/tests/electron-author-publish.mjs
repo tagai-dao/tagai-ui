@@ -187,6 +187,12 @@ try {
   }
   assert.ok(editor);
   await editor.locator(".home-page").first().waitFor();
+  await page.getByRole("button", { name: "⚙ 设置" }).click();
+  await page.getByRole("navigation", {name:"设置分类"}).getByRole("button",{name:"账户",exact:true}).click();
+  const studioAccount = page.getByRole("dialog");
+  const identity = await page.evaluate(async () => (await window.tagclaw.invoke("bootstrap")).desktop.account);
+  await studioAccount.getByText(identity.name + " · #" + identity.id, { exact: true }).waitFor();
+  await studioAccount.getByRole("button", { name: "关闭设置" }).click();
   const game = path.join(dir, "project");
   await mkdir(game);
   await writeFile(

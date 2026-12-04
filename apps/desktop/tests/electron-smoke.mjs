@@ -107,12 +107,10 @@ try {
     nodeIntegration: false,
   });
   await page.screenshot({ path: path.join(directory, "home.png") });
-  await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
-  await page.getByLabel("模型名称").fill("gpt-4.1-mini");
-  await page
-    .getByLabel("API Key", { exact: true })
-    .fill("desktop-test-placeholder-not-a-real-api-key");
-  await page.getByRole("button", { name: "保存设置" }).click();
+  await page.getByRole("button", { name: "⚙ 设置" }).click();
+  await page.getByRole("navigation", {name:"设置分类"}).getByRole("button",{name:"Agent",exact:true}).click();
+  await page.getByRole("button",{name:"关闭设置"}).click();
+  await page.evaluate(() => window.tagclaw.invoke("secret.save",{key:"desktop-test-placeholder-not-a-real-api-key"}));
   await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   await page.locator("nav button").filter({ hasText: "任务" }).click();
   await page.getByPlaceholder("准确代币 tick").fill("AIPRO");

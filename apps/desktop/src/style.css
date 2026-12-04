@@ -1079,3 +1079,71 @@ h1 span {
   font-size: 11px;
   margin: 8px 0;
 }
+
+/* Binance wallet identity and pairing share the same gold accent. */
+.wallet-card, .settings.wallet-login {
+  --wallet-gold: #f3cf65;
+  border: 1px solid #454335;
+  background: linear-gradient(115deg, #25271e, #171b17 60%);
+  border-radius: 18px;
+}
+.wallet-card { padding: clamp(16px, 2vw, 28px); margin-bottom: 22px; }
+.wallet-card-header, .wallet-login .card-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.wallet-mark {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: #353123;
+  color: var(--wallet-gold);
+}
+.wallet-mark::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 2px solid currentColor;
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+  transform: rotate(45deg);
+}
+.wallet-card-header h2 { margin: 0; font-size: clamp(18px, 2vw, 24px); }
+.wallet-card-header > button, .wallet-login .card-heading > button { margin-left: auto; }
+.wallet-status { display: flex; align-items: center; gap: 7px; margin: 6px 0 0; font-size: 13px; }
+.wallet-status i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.wallet-status i.online { background: var(--up); }
+.wallet-network { color: var(--wallet-gold); border-left: 1px solid #514e3f; padding-left: 9px; }
+.wallet-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  margin: 18px 0 0;
+}
+.wallet-metadata > div { min-width: 0; }
+.wallet-metadata dt { color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.wallet-metadata dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; user-select: text; font-variant-numeric: tabular-nums; }
+.wallet-login .card-heading { justify-content: flex-start; }
+.wallet-login .pairing-code { text-align: center; background: #171914; border-color: #534b30; }
+.wallet-login .pairing-code strong { color: var(--wallet-gold); font-size: clamp(32px, 4vw, 44px); }
+.wallet-login .primary, .wallet-card-header > button:not(:disabled):only-of-type { background: #f3cf65; color: #232015; border-color: transparent; font-weight: 600; }
+.wallet-login-actions { flex-wrap: wrap; }
+.desktop-settings { display:flex; flex-direction:column; width:min(1120px,94vw); height:86vh; overflow:hidden; }
+.settings-layout { flex:1; min-height:0; display:grid; grid-template-columns:180px minmax(0,1fr); gap:16px; margin-top:16px; }
+.settings-tabs { display:block; overflow:auto; border-right:1px solid var(--line); padding-right:12px; }
+.settings-tabs small { display:block; color:var(--muted); margin:16px 8px 5px; }
+.settings-tabs button { width:100%; padding:6px 10px; }
+.settings-tabs [aria-current="page"] { color:var(--accent); background:var(--card); }
+.settings-content { min-width:0; overflow:auto; padding:0 10px; }
+.settings-content.native { display:flex; flex-direction:column; padding:0; }
+
+.agent-default { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:8px; }
+.agent-default label { flex:1; min-width:0; }
+.agent-default select { max-width:100%; }
+.agent-default small { flex-basis:100%; color:var(--muted); }

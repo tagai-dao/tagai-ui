@@ -191,7 +191,7 @@ export class Orders {
         "超过本地每日 BNB 支出上限；该限制不包含代币支出或 Gas，请同时查看钱包预览",
       );
   }
-  async execute(id, fingerprint) {
+  async execute(id, fingerprint, authorizeExecution) {
     this.expirePreviews();
     if (this.busy) throw new Error("已有钱包操作正在进行");
     this.busy = true;
@@ -228,6 +228,7 @@ export class Orders {
           if (revision !== this.previewRevision)
             throw new Error("钱包授权已变化");
           this.checkTradeGrant?.(row.from);
+          authorizeExecution?.();
         },
       });
       row = this.save({

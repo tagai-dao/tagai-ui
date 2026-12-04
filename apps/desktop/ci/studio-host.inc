@@ -191,7 +191,7 @@ export async function mountStudio({
   };
   try {
     await daemon.start();
-    await account.refresh(daemon.runtime);
+    await account.refresh(daemon.runtime, true);
     await mountPage(
       mainWindow,
       owner,
@@ -206,6 +206,22 @@ export async function mountStudio({
     agentNotifications.start();
     return {
       sync,
+      async post(route, body, method = "POST") {
+        const {url,token}=daemon.runtime;
+        const res=await fetch(url+route,{method,redirect:"error",headers:{authorization:"Bearer "+token,"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(60000)});
+        if (!res.ok) throw Error((await res.json().catch(()=>null))?.error || "工作室请求失败 ("+res.status+")");
+        return res.status === 204 ? null : res.json();
+      },
+      async pauseAgents() {
+        const {activity} = await this.post("/projects/activity",undefined,"GET");
+        for (const {projectId} of activity) {
+          const base = "/projects/"+projectId+"/conversations";
+          for (const {id} of await this.post(base,undefined,"GET")) {
+            const {agent, turns} = await this.post(base+"/"+id,undefined,"GET");
+            if (agent.status !== "idle" && turns.length) await this.post(base+"/"+id+"/turns/"+turns.at(-1).id+"/cancel",{});
+          }
+        }
+      },
       async gameBuild(id) {
         if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error("无效项目");
         const {url,token} = daemon.runtime, endpoint=url+"/projects/"+id;
