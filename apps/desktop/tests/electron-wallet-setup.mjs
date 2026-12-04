@@ -79,6 +79,7 @@ try {
     });
   });
   await page.reload();
+  await page.getByRole("button", { name: /◈.*Binance Agentic Wallet/ }).click();
   const install = page.getByRole("button", {
     name: "安装官方钱包组件并登录",
     exact: true,
@@ -108,7 +109,7 @@ try {
   await page.getByRole("button", { name: "稍后", exact: true }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
   await page
-    .getByRole("button", { name: "查看钱包登录进度…", exact: true })
+    .getByRole("button", { name: "查看登录进度", exact: true })
     .click();
   await page.getByRole("dialog").waitFor();
   await page.screenshot({ path: ".local/wallet-login-dialog.png" });

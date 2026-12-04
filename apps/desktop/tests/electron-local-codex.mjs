@@ -26,27 +26,32 @@ const app = await _electron.launch({
 });
 try {
   const page = await app.firstWindow();
-  await page.getByRole("button", { name: "⚙ 模型与设置" }).click();
-  await page.getByLabel("提供商").selectOption("codex");
-  await page.getByRole("button", { name: "保存设置" }).click();
-  await page.waitForFunction(() => !document.querySelector(".settings"));
-  const result = await page.evaluate(async () => {
+  await page.getByRole("button", { name: "⚙ 设置" }).click();
+  await page.getByRole("navigation",{name:"设置分类"}).getByRole("button",{name:"Agent",exact:true}).click();
+  await page.evaluate(async () => {
     const invoke = window.tagclaw.invoke;
-    const state = await invoke("bootstrap");
-    if (state.hasKey || state.settings.provider !== "codex")
-      throw Error("wrong model route");
-    const { id } = await invoke("conversation.new");
-    const c = await invoke("chat", {
-      id,
-      text: "这是只读连接测试。请仅调用一次 protocol_help，operation 为 trade。成功后只回答 TAGCLAW_OK，不要调用其他工具。",
-    });
-    return {
-      answer: c.messages.at(-1).text,
-      tools: c.messages.filter((m) => m.role === "tool").map((m) => m.name),
-    };
+    // Import the system subscription into this disposable profile.
+    await invoke("settings.save",{provider:"codex",model:"gpt-4.1-mini",dailyWei:"0"});
+    const {models} = await invoke("studio.agentModels");
+    const model = models.find(m => m.provider === "codex-cli");
+    if (!model) throw Error("本机 Codex 订阅不可用");
+    await invoke("studio.selectAgent",{provider:model.provider,id:model.id});
+    await invoke("studio.enableWalletTools");
   });
-  assert.match(result.answer, /TAGCLAW_OK/);
-  assert.deepEqual(result.tools, ["protocol_help"]);
+  const route = await page.evaluate(async () => {
+    const invoke=window.tagclaw.invoke;
+    const {id}=await invoke("conversation.new");
+    return invoke("studio.chat",{id,text:"这是只读测试。调用 protocol_help 查询 trade，成功后只回答 TAGCLAW_OK。"});
+  });
+  const editor=app.context().pages().find(p=>p.url().includes("dist/renderer/index.html"));
+  assert.ok(editor);
+  await editor.waitForFunction(async route => {
+    const [,project,conv]=route.split("/");
+    const {daemonUrl,token}=window.ohMyGameDesktop.runtime;
+    const res=await fetch(daemonUrl+"/projects/"+project+"/conversations/"+conv,{headers:{authorization:"Bearer "+token}});
+    const {turns}=await res.json();
+    return turns.some(t=>t.status==="completed" && t.items.some(item=>item.type==="assistantMessage" && JSON.stringify(item).includes("TAGCLAW_OK")) && JSON.stringify(t.items).includes("protocol_help"));
+  },route,{timeout:180000});
   console.log("Packaged subscription chat and read-only TagClaw tool: PASS");
 } finally {
   await app.close();

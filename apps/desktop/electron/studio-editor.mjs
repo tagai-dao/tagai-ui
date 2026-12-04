@@ -10,6 +10,8 @@ import {
 import { hostname } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { validateValue } from "../runtime/studio-edit.mjs";
+import { startStudioTools } from "./studio-tools.mjs";
 import { studioAccount } from "./studio-account.mjs";
 
 async function initializeSetting(file, settings) {
@@ -87,10 +89,11 @@ const routes = new Map(
     community: "#/community/games",
     plugins: "#/plugins",
     settings: "#/settings/general",
+    ...Object.fromEntries(["general","appearance","agents","providers","web-search","usage","connections","mcp-server","network"].map(id => ["settings/"+id, "#/settings/"+id])),
   }),
 );
 
-export function embeddedStudio(app, owner, getAccount, getKey, notify) {
+export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeTool) {
   let view,
     service,
     starting,
@@ -180,6 +183,8 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
         const tab = new URL(url).hash.split(/[/?]/)[1];
         notify({
           type: "studio-route",
+          settingsSection: tab === "settings" ? new URL(url).hash.split(/[/?]/)[2] : undefined,
+          accountPage: /^#\/settings\/account(?:[/?]|$)/.test(new URL(url).hash),
           tab: routes.has(tab) ? tab : "home",
           project: /^#\/projects\/[a-f0-9-]{36}(?:[/?]|$)/i.test(
             new URL(url).hash,
@@ -195,7 +200,8 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
         });
     });
     try {
-      service = await mountStudio({
+      const closeTools = await startStudioTools(profile,invokeTool);
+      try { service = await mountStudio({
         mainWindow: pane,
         owner,
         profile,
@@ -208,6 +214,9 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
           notify({ type: "studio-reveal" });
         },
       });
+      } catch (error) { await closeTools(); throw error; }
+      const stop = service.stop;
+      service.stop = async () => {try {await stop();} finally {await closeTools();}};
       await wc.insertCSS(css);
       return { wc, page };
     } catch (error) {
@@ -225,8 +234,10 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
       throw error;
     }));
   }
+  let previousEditorHash;
+  const chatRoute = /^conversation\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/i;
   async function navigate(tab) {
-    if ((!routes.has(tab) && tab !== "resume-project") || disposed)
+    if ((!routes.has(tab) && tab !== "resume-project" && tab !== "restore-editor" && !chatRoute.test(tab)) || disposed)
       throw new Error("无效工作室页面");
     const id = ++revision;
     if (view?.webContents.isCrashed() && service) {
@@ -250,7 +261,9 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
     if (wc.getURL().split("#")[0] !== page) throw new Error("无效编辑器页面");
     const hash = new URL(wc.getURL()).hash;
     const projectOpen = /^#\/projects\/[a-f0-9-]{36}(?:[/?]|$)/i.test(hash);
-    const target =
+    if ((tab === "settings" || tab.startsWith("settings/")) && !hash.startsWith("#/settings/")) previousEditorHash = hash;
+    const target = chatRoute.test(tab) ? tab.replace(chatRoute,"#/projects/$1/conversations/$2") :
+      tab === "restore-editor" ? previousEditorHash || routes.get("home") :
       tab === "resume-project"
         ? projectOpen
           ? hash
@@ -260,7 +273,7 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
       await wc.executeJavaScript("location.hash = " + JSON.stringify(target));
     applyLayout();
     if (rect) wc.focus();
-    return projectOpen && target === hash;
+    return /^#\/projects\/[a-f0-9-]{36}(?:[/?]|$)/i.test(target);
   }
   owner.webContents.on("did-start-loading", hide);
   owner.webContents.on("render-process-gone", hide);
@@ -284,6 +297,57 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify) {
         )
       )
         await ensureStarted();
+    },
+    async agentModels() {
+      await ensureStarted();
+      const {models,defaultModel} = await service.post("/models?runtimes=1",undefined,"GET");
+      return {models,defaultModel};
+    },
+    async selectAgent({provider,id}) {
+      const {models} = await this.agentModels();
+      const model = models.find(item => item.provider === provider && item.id === id);
+      if (!model) throw Error("此 Agent 模型暂不可用，请刷新列表");
+      const providers = await service.post("/models",undefined,"GET");
+      const levels = providers.models.find(item => item.provider === provider && item.id === id)?.reasoningLevels;
+      const config = {model:{provider,id}};
+      if (levels?.length)
+        config.reasoningLevel = levels.includes("off") ? "off" : levels[0];
+      await service.post("/models/default", config,"PUT");
+      return true;
+    },
+    async pauseAgents() { await service?.pauseAgents(); },
+    async enableWalletTools() {
+      await ensureStarted();
+      await service.post("/plugin-store/tagclaw/wallet/every-project",{on:true},"PUT");
+      return true;
+    },
+    async editField(field, value, request) {
+      if (typeof request !== "string" || !request.trim() || request.length > 2000) throw Error("请输入 1–2000 个字符");
+      await ensureStarted();
+      const folder = path.join(app.getPath("userData"), "draft-workspace");
+      await mkdir(folder, {recursive:true});
+      const project = await service.post("/projects",{workspacePath:folder,type:"general",name:"TagClaw 草稿"});
+      const rule = field.kind === "rates" ? "返回完整基础报价数组，每站一个 1 至 1000 的整数。整组替换时按用户给出的报价个数设置站数，局部修改时保留其他站。" : "返回最多 240 个字符的中文对白。";
+      const instruction = "只编辑给定字段，返回 JSON 对象 {value: 新值}，无法执行时返回 {error: 原因}。" + rule + JSON.stringify({kind:field.kind,label:field.label,value,request});
+      const {text} = await service.post("/projects/"+project.id+"/canvas/text/generate",{instruction});
+      const result = JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g,""));
+      if(result.error) throw Error(String(result.error));
+      return validateValue(field.kind,result.value);
+    },
+    async createChat(id) {
+      await ensureStarted();
+      const folder = path.join(app.getPath("userData"), "chat-workspaces", id);
+      await mkdir(folder,{recursive:true});
+      await initializeSetting(path.join(folder,"ohmygame.json"),{version:1,type:"general"});
+      const project = await service.post("/projects",{workspacePath:folder,type:"general",name:"TagClaw Desktop"});
+      const chat = await service.post("/projects/"+project.id+"/conversations",{});
+      return "conversation/"+project.id+"/"+chat.id;
+    },
+    async prompt(route,text) {
+      const match = chatRoute.exec(route);
+      if (!match) throw Error("无效工作室对话");
+      await ensureStarted();
+      return service.post("/projects/"+match[1]+"/conversations/"+match[2]+"/turns",{prompt:text});
     },
     currentProject() {
       const url = view?.webContents.getURL();

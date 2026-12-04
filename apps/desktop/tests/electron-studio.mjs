@@ -130,12 +130,23 @@ try {
     );
   assert.equal(home.windows, 1);
   assert.ok(home.bounds.x > 100 && home.bounds.width > 400);
-  await page.getByRole("button", { name: "账户与设置", exact: true }).click();
-  await page.getByRole("heading", { name: "模型与设置" }).waitFor();
-  await page
-    .getByRole("button", { name: "用已关联的 Binance 钱包登录" })
-    .waitFor();
-  await page.locator(".settings .card-heading button").click();
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("heading", { name: "TagClaw Desktop 设置" }).waitFor();
+  await waitPane("#/settings/general");
+  assert.equal(await editor.locator(".settings-nav").isVisible(), false);
+  const menu = page.getByRole("navigation", {name:"设置分类"});
+  await menu.getByRole("button",{name:"Agent",exact:true}).click();
+  await waitPane("#/settings/agents");
+  await menu.getByRole("button",{name:"Binance Agentic Wallet",exact:true}).click();
+  await page.getByLabel("每日 BNB 支出上限").waitFor();
+  await menu.getByRole("button",{name:"账户",exact:true}).click();
+  const accountPage = page.getByRole("dialog");
+  await accountPage.getByText("尚未登录").waitFor();
+  assert.equal((await paneState()).visible, false);
+  await accountPage.getByRole("button", { name: "关于", exact:true }).click();
+  await accountPage.getByRole("heading", {name:"TagClaw Desktop",exact:true}).waitFor();
+  await accountPage.getByRole("button", {name:"关闭设置"}).click();
+  await waitPane("#/");
   // The fake key only lives in this test's temporary Desktop profile. Query the
   // real IDE model registry, but do not send a prompt or make a paid request.
   async function readDefaultModel() {
@@ -435,15 +446,23 @@ try {
           player.y + player.height <= editor.y + editor.height;
       });
       assert.ok(visiblePlayer, "Game surface must be visible above the editor and within its bounds");
-      const openProject = new URL(editor.url()).hash;
+
       await page.getByRole("button", { name: /◌.*对话/ }).click();
       await page.locator(".studio-shell").waitFor({ state: "detached" });
       await page.getByRole("button", { name: /游戏工作室/ }).click();
-      await waitPane(openProject);
-      await page.getByRole("button", { name: "发布到 TagAI", exact: true }).waitFor();
-      const game = app.context().pages().flatMap(p => p.frames()).find(f => f.url().startsWith("http://127.0.0.1:"));
-      await game.getByRole("button", { name: String(playtestScore), exact: true }).waitFor();
+      await waitPane("#/");
+      await editor.locator(".home-page").first().waitFor();
     }
+  }
+  const submenu = page.getByRole("group", { name: "游戏工作室子菜单" });
+  for (const name of ["首页", "游戏工作室"]) {
+    await submenu.getByRole("button", { name: "项目", exact: true }).click();
+    await waitPane("#/projects");
+    const entry = name === "首页" ? submenu.getByRole("button", { name, exact: true }) : page.getByRole("button", { name: /游戏工作室/ });
+    await entry.click();
+    await waitPane("#/");
+    await editor.locator(".home-page").first().waitFor();
+    assert.equal(await submenu.getByRole("button", { name: "首页" }).getAttribute("aria-current"), "page");
   }
   await page.getByRole("button", { name: "草稿工具", exact: true }).click();
   await page.getByRole("button", { name: "从商队 Web 模板开始" }).click();
@@ -451,7 +470,7 @@ try {
   await page.getByText(/3 站实测报价 4 \/ 7 \/ 10/).waitFor();
   assert.equal((await paneState()).visible, false);
   await page.getByRole("button", { name: "返回 IDE", exact: true }).click();
-  await waitPane("#/plugins");
+  await waitPane("#/");
   await page.getByRole("button", { name: /▤.*市场/ }).click();
   await page.locator(".studio-shell").waitFor({ state: "detached" });
   assert.equal((await paneState()).visible, false);

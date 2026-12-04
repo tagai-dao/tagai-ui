@@ -18,7 +18,7 @@ export function studioAccount({
     tail = Promise.resolve(),
     closed = false;
   const marker = path.join(profile, "tagclaw-provider.json");
-  async function apply(runtime) {
+  async function apply(runtime, startup) {
     if (closed) return;
     const account = await getAccount();
     async function api(route, method = "GET", body, missingOk = false) {
@@ -53,6 +53,12 @@ export function studioAccount({
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
     }
+    // The editor owns agent selection. Migrate a legacy Desktop selection once;
+    // only rebind an existing API relay after restart (its local port changes).
+    if (startup && account.provider !== "codex" && !account.hasKey) return;
+    const selected = startup ? (await api("/models?runtimes=1")).defaultModel : null;
+    if (startup && (account.provider === "codex" ? selected : !account.hasKey)) return;
+    const preserveSelection = startup && selected;
     const signature = JSON.stringify([
       account.provider,
       account.model,
@@ -136,7 +142,7 @@ export function studioAccount({
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
-      if (enabled)
+      if (enabled && !startup)
         await api("/agent-runtimes/codex-cli", "PATCH", { enabled: false });
       if (account.hasKey) {
         relay = await openAccess({ getAccount, getKey });
@@ -175,7 +181,7 @@ export function studioAccount({
           (m) => m.provider === id && m.id === account.model,
         );
         if (!item) throw new Error("工作室未能加载 TagClaw 模型。");
-        await api("/models/default", "PUT", {
+        if (!preserveSelection) await api("/models/default", "PUT", {
           model: { provider: id, id: account.model },
           reasoningLevel: item.reasoningLevels.includes("off")
             ? "off"
@@ -190,9 +196,9 @@ export function studioAccount({
     notify({ type: "studio-account", error: "" });
   }
   return {
-    refresh(runtime) {
+    refresh(runtime, startup = false) {
       tail = tail
-        .then(() => apply(runtime))
+        .then(() => apply(runtime, startup))
         .catch(async (e) => {
           previous = undefined;
           await relay?.close();

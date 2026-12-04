@@ -10,6 +10,7 @@ let assetWalletRequest = 0;
 const studioTab = ref("home"),
   studioRequest = ref({ tab: "home", id: 0 });
 function studioGo(tab: string) {
+  if (["home", "projects", "community", "plugins"].includes(tab)) studioTab.value = tab;
   studioRequest.value = { tab, id: studioRequest.value.id + 1 };
 }
 import TagAIModule from "./components/TagAIModule.vue";
@@ -86,11 +87,56 @@ const busy = ref(false),
   error = ref(""),
   stream = ref(""),
   toolName = ref(""),
-  settingsOpen = ref(false),
-  key = ref("");
-const model = ref("gpt-4.1-mini"),
-  provider = ref("api"),
-  dailyBnb = ref("0.1"),
+  settingsOpen = ref(false);
+const settingsGroups = [
+  { title: "", items: [["general", "通用"], ["appearance", "外观"]] },
+  { title: "AI", items: [["agents", "Agent"], ["providers", "服务商"], ["web-search", "联网搜索"], ["usage", "用量"]] },
+  { title: "连接", items: [["connections", "MCP 连接"], ["mcp-server", "MCP 服务（旧版）"], ["network", "网络"]] },
+  { title: "", items: [["wallet", "Binance Agentic Wallet"], ["account", "账户"], ["about", "关于"]] },
+];
+const settingsTab = ref("general");
+const editorSettingsRequest = ref({ tab: "settings/general", id: 0 });
+const editingPreferences = computed(() => settingsOpen.value && !["wallet", "account", "about"].includes(settingsTab.value));
+const suspendedEditor = ref(false);
+watch(settingsOpen, open => { if (!open) suspendedEditor.value = false; });
+type AgentModel = {provider:string,id:string,name:string};
+const agentOptions = ref<AgentModel[]>([]);
+const selectedAgent = ref("");
+const agentMessage = ref("");
+let agentLoad = 0;
+async function loadAgentChoices() {
+  const revision = ++agentLoad;
+  agentMessage.value = "正在读取 Agent…";
+  try {
+    const {models,defaultModel} = await call("studio.agentModels");
+    if (revision !== agentLoad) return;
+    agentOptions.value = models;
+    selectedAgent.value = defaultModel ? JSON.stringify([defaultModel.provider,defaultModel.id]) : "";
+    agentMessage.value = models.length ? "" : "启用 Agent 或连接服务商后，刷新可用模型。";
+  } catch(e:any) { if(revision === agentLoad) agentMessage.value = e.message; }
+}
+async function chooseAgent(event:Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  if (!value) return;
+  const [provider,id] = JSON.parse(value);
+  try {
+    await call("studio.selectAgent",{provider,id});
+    selectedAgent.value = value;
+    agentMessage.value = "已设为新对话和游戏项目的默认 Agent";
+  } catch(e:any) {await loadAgentChoices();agentMessage.value=e.message;}
+}
+function openSettings(tab = "general") {
+  const native = !["wallet", "account", "about"].includes(tab);
+  if (native) {
+    if (!suspendedEditor.value && section.value === "游戏工作室" && studioTab.value !== "community" && studioRequest.value.tab !== "community") studioGo("restore-editor");
+    suspendedEditor.value = true;
+    editorSettingsRequest.value = { tab: "settings/" + tab, id: editorSettingsRequest.value.id + 1 };
+  }
+  settingsTab.value = tab;
+  if(tab === "agents") void loadAgentChoices();
+  settingsOpen.value = true;
+}
+const dailyBnb = ref("0.1"),
   walletProxyMode = ref("auto"),
   walletProxyUrl = ref(""),
   walletRefreshing = ref(false),
@@ -232,14 +278,10 @@ async function reload() {
   const next = await call("bootstrap");
   runtimeAlive.value = true;
   state.value = next;
-  model.value = next.settings.model || model.value;
   dailyBnb.value = String(
     Number(next.settings.dailyWei || "100000000000000000") / 1e18,
   );
   if (!settingsOpen.value) {
-    provider.value = next.codexEnabled
-      ? next.settings.provider || "api"
-      : "api";
     walletProxyMode.value = next.settings.walletProxyMode || "auto";
     walletProxyUrl.value = next.settings.walletProxyUrl || "";
   }
@@ -406,10 +448,8 @@ function refreshOnFocus() {
     void refreshWallet();
 }
 async function navigate(value: string) {
-  if (value === "游戏工作室") {
-    if (section.value === value) return;
-    studioGo(studioTab.value === "projects" ? "resume-project" : "home");
-  }
+  if (value === "游戏工作室") studioGo("home");
+  if (value === "对话" && conversation.value?.studioRoute) studioGo(conversation.value.studioRoute);
   section.value = value;
   if (value === "市场") await loadMarket();
   if (value === "资产") {
@@ -448,18 +488,12 @@ async function navigate(value: string) {
 async function newChat() {
   const row = await call("conversation.new");
   current.value = row.id;
+  studioGo("home");
   await reload();
   section.value = "对话";
 }
 async function send(text = prompt.value) {
   if (!text.trim() || busy.value) return;
-  if (
-    !(state.value.codexEnabled && state.value.settings.provider === "codex") &&
-    !state.value.hasKey
-  ) {
-    settingsOpen.value = true;
-    return;
-  }
   busy.value = true;
   stream.value = "";
   prompt.value = "";
@@ -467,10 +501,13 @@ async function send(text = prompt.value) {
   try {
     if (!current.value) await newChat();
     const id = current.value;
-    conversation.value.messages.push({ role: "user", text, at: Date.now() });
-    await call("chat", { id, text });
+    const route = await call("studio.chat", {id,text});
+    studioGo(route);
+    section.value = "对话";
   } catch (e: any) {
     error.value = e.message;
+    prompt.value = text;
+    if (/model|provider|模型|agent.*available/i.test(e.message)) openSettings("agents");
   } finally {
     busy.value = false;
     stream.value = "";
@@ -519,16 +556,12 @@ async function saveSettings() {
       BigInt(whole) * 10n ** 18n +
       BigInt(fraction.padEnd(18, "0"))
     ).toString();
-    await call("settings.save", {
-      model: model.value,
-      provider: provider.value,
+    await call("settings.wallet", {
       dailyWei,
       walletProxyMode: walletProxyMode.value,
       walletProxyUrl: walletProxyUrl.value,
     });
-    if (provider.value === "api" && key.value.trim())
-      await call("secret.save", { key: key.value.trim() });
-    key.value = "";
+
     await reload();
     settingsOpen.value = false;
     await refreshWallet();
@@ -608,7 +641,10 @@ onMounted(async () => {
   unsubscribe = bridge.subscribe((event) => {
     if (event.type === "studio-account")
       studioAccountError.value = event.error || "";
-    if (event.type === "studio-route") studioTab.value = event.tab;
+    if (event.type === "studio-route") {
+      studioTab.value = event.tab;
+      if (editingPreferences.value && event.settingsSection && settingsGroups.some(group => group.items.some(([id]) => id === event.settingsSection))) settingsTab.value = event.settingsSection;
+    }
     if (event.type === "studio-reveal") section.value = "游戏工作室";
     if (event.type === "resume") refreshOnFocus();
     if (event.type === "delta" && event.id === current.value)
@@ -689,10 +725,12 @@ onUnmounted(() => {
           <div
             v-if="label === '游戏工作室' && section === label"
             class="studio-subnav"
+            role="group"
             aria-label="游戏工作室子菜单"
           >
             <button
               v-for="[tab, name] in [
+                ['home', '首页'],
                 ['projects', '项目'],
                 ['community', '社区'],
                 ['plugins', '插件'],
@@ -714,6 +752,7 @@ onUnmounted(() => {
           :key="row.id"
           @click="
             current = row.id;
+            studioGo(row.studioRoute || 'home');
             section = '对话';
           "
         >
@@ -726,7 +765,7 @@ onUnmounted(() => {
           :disabled="desktopBusy"
           @click="
             state.desktop?.account
-              ? (settingsOpen = true)
+              ? openSettings('account')
               : accountAction(
                   'desktop.login',
                   { kind: 'tagai' },
@@ -739,8 +778,8 @@ onUnmounted(() => {
         <small role="status" v-if="desktopNotice && !settingsOpen">{{
           desktopNotice
         }}</small>
-        <button class="muted-button" @click="settingsOpen = true">
-          ⚙ 模型与设置
+        <button class="muted-button" @click="openSettings()">
+          ⚙ 设置
         </button>
       </div>
     </aside>
@@ -749,13 +788,7 @@ onUnmounted(() => {
         <span>{{ section }}</span>
         <div class="top-actions">
           <span class="network"><i class="online"></i> BNB Chain</span
-          ><span class="model-label">{{
-            state.settings.provider === "codex"
-              ? "本机 Codex"
-              : state.hasKey
-                ? state.settings.model
-                : "未配置模型"
-          }}</span
+          ><button class="model-label" @click="openSettings('agents')">选择 Agent</button
           ><button title="暂停所有任务和 AI 操作" @click="pauseAll">
             Ⅱ 全部暂停</button
           ><button v-if="section !== '游戏工作室'" @click="sidebar = !sidebar">
@@ -766,7 +799,7 @@ onUnmounted(() => {
       <div v-if="error" class="error-banner" role="alert">
         {{ error }}<button @click="error = ''">×</button>
       </div>
-      <template v-if="section === '对话'">
+      <template v-if="section === '对话' && !studioRequest.tab.startsWith('conversation/')">
         <section v-if="!conversation?.messages.length && !busy" class="welcome">
           <div class="eyebrow accent">YOUR AGENT. YOUR WORLD.</div>
           <h1>把想法，变成链上行动<span>。</span></h1>
@@ -776,14 +809,8 @@ onUnmounted(() => {
           </p>
           <div class="status-row">
             <span>◉ BSC</span
-            ><span>{{
-              state.settings.provider === "codex"
-                ? "Codex 订阅"
-                : state.hasKey
-                  ? "模型已就绪"
-                  : "自带模型 API"
-            }}</span
-            ><span>本地运行 · 交易需确认</span>
+            ><button @click="openSettings('agents')">选择 Agent</button
+            ><span>本地运行 · 交易遵循钱包授权</span>
           </div>
           <div class="quick-grid">
             <button
@@ -923,13 +950,7 @@ onUnmounted(() => {
             @keydown.enter.exact.prevent="send()"
           ></textarea>
           <div class="composer-bottom">
-            <span>{{
-              state.settings.provider === "codex"
-                ? "使用本机 Codex 订阅"
-                : state.hasKey
-                  ? "API Key 已加密保存在本机"
-                  : "连接你的模型，开始对话"
-            }}</span><button
+            <span>工作室 Agent</span><button
               v-if="busy"
               @click="call('chat.cancel', { id: current })"
             >
@@ -946,20 +967,15 @@ onUnmounted(() => {
         </div>
       </template>
       <StudioPane
-        v-else-if="section === '游戏工作室'"
+        v-else-if="(section === '游戏工作室' || section === '对话') && !suspendedEditor"
         :request="studioRequest"
         :obscured="settingsOpen || walletDialog"
         :account-name="state.desktop?.account?.name || ''"
         :account-id="state.desktop?.account?.id"
-        :model-label="
-          state.settings.provider === 'codex'
-            ? '本机 Codex · ChatGPT 订阅'
-            : state.hasKey
-              ? state.settings.model
-              : '未配置 API Key'
-        "
+        model-label="工作室 Agent"
         :account-error="studioAccountError"
-        @account-settings="settingsOpen = true"
+        @account-settings="openSettings('account')"
+        @preferences="openSettings()"
       />
       <section v-else class="workspace">
         <template v-if="section === '市场'"
@@ -1061,20 +1077,25 @@ onUnmounted(() => {
           />
         </template>
         <template v-if="section === '资产'"
-          ><div class="section-heading" aria-label="Binance 钱包登录状态">
+          ><section class="wallet-card" aria-label="Binance 钱包登录状态">
+            <header class="wallet-card-header">
+            <span class="wallet-mark" aria-hidden="true"></span>
             <div>
-              <h2>Binance Agentic Wallet 资产</h2>
-              <p role="status"><i :class="{ online: wallet.status === 'CONNECTED' }"></i>{{
+              <h2>Binance Agentic Wallet</h2>
+              <p class="wallet-status" role="status"><i :class="{ online: wallet.status === 'CONNECTED' }"></i>{{
                 ({ CONNECTED: "已登录", CONNECTING: "登录中", PAUSED: "已暂停", UNAVAILABLE: "暂时不可用", SETUP_REQUIRED: "待安装", UNCONNECTED: "未登录" } as Record<string,string>)[wallet.status] || wallet.status
-              }} · BNB Chain</p>
-              <small v-if="address" class="mono">{{ address }}</small>
-              <small v-if="wallet.sessionExpireTime">会话到期：{{ time(wallet.sessionExpireTime) }}</small>
+              }}<span class="wallet-network">BNB Chain</span></p>
             </div>
             <button v-if="wallet.status === 'CONNECTED'" :disabled="assetWalletLoading" @click="navigate('资产')">刷新</button>
             <button v-else :disabled="walletRefreshing || walletInstalling" @click="guarded(connect)">{{
               walletInstalling ? "正在安装…" : walletComponentMissing ? "安装官方钱包组件并登录" : loginBusy ? "查看登录进度" : wallet.status === "PAUSED" ? "恢复钱包使用" : "连接 Binance Wallet"
             }}</button>
-          </div>
+            </header>
+            <dl v-if="address || wallet.sessionExpireTime" class="wallet-metadata">
+              <div v-if="address"><dt>钱包地址</dt><dd class="mono">{{ address }}</dd></div>
+              <div v-if="wallet.sessionExpireTime"><dt>会话到期</dt><dd>{{ time(wallet.sessionExpireTime) }}</dd></div>
+            </dl>
+          </section>
           <section aria-label="Binance Agentic Wallet 资产">
           <p v-if="assetWalletLoading" role="status">正在读取 Binance 钱包…</p>
           <p v-if="assetWalletError" role="alert">
@@ -1588,6 +1609,7 @@ onUnmounted(() => {
         aria-labelledby="wallet-login-title"
       >
         <div class="card-heading">
+          <span class="wallet-mark" aria-hidden="true"></span>
           <h2 id="wallet-login-title">连接 Binance Wallet</h2>
           <button aria-label="关闭登录窗口" @click="walletDialog = false">
             ×
@@ -1661,7 +1683,7 @@ onUnmounted(() => {
           ><button v-if="loginBusy" @click="cancelLogin">取消本次登录</button>
         </div>
         <p class="caption">
-          “稍后”仅收起窗口；可点击左下角查看进度。关闭应用会中断本次等待。
+          “稍后”仅收起窗口；可在资产页查看进度。关闭应用会中断本次等待。
         </p>
       </section>
     </div>
@@ -1670,12 +1692,32 @@ onUnmounted(() => {
       class="modal-backdrop"
       @click.self="settingsOpen = false"
     >
-      <section class="settings">
+      <section class="settings desktop-settings" role="dialog" aria-modal="true" aria-labelledby="desktop-settings-title" >
         <div class="card-heading">
-          <h2>模型与设置</h2>
-          <button @click="settingsOpen = false">×</button>
+          <h2 id="desktop-settings-title">TagClaw Desktop 设置</h2>
+          <button aria-label="关闭设置" @click="settingsOpen = false">×</button>
         </div>
-        <fieldset :disabled="desktopBusy">
+        <div class="settings-layout">
+        <nav class="settings-tabs" aria-label="设置分类">
+          <div v-for="group in settingsGroups" :key="group.items[0][0]">
+            <small v-if="group.title">{{ group.title }}</small>
+            <button v-for="[id, label] in group.items" :key="id" :aria-current="settingsTab === id ? 'page' : undefined" @click="openSettings(id)">{{ label }}</button>
+          </div>
+        </nav>
+        <div class="settings-content" :class="{native:editingPreferences}">
+        <div v-if="settingsTab === 'agents'" class="agent-default">
+          <label>默认 Agent <select :value="selectedAgent" @change="chooseAgent">
+            <option disabled value="">选择可用模型</option>
+            <option v-for="item in agentOptions" :key="JSON.stringify([item.provider,item.id])" :value="JSON.stringify([item.provider,item.id])">{{ item.provider }} · {{ item.name }}</option>
+          </select></label>
+          <button @click="loadAgentChoices">刷新</button>
+          <small v-if="agentMessage" role="status">{{ agentMessage }}</small>
+        </div>
+        <StudioPane v-if="editingPreferences" preferences-only :request="editorSettingsRequest" :obscured="walletDialog" :account-name="state.desktop?.account?.name || ''" :account-id="state.desktop?.account?.id" :model-label="''" account-error="" @account-settings="openSettings('account')" />
+        <section v-if="settingsTab === 'about'">
+          <h3>TagClaw Desktop</h3><p>使用 TagAI 主账号进入游戏工作室、查看市场，并通过 Binance Agentic Wallet 管理资产。</p>
+        </section>
+        <fieldset v-if="settingsTab === 'account'" :disabled="desktopBusy">
           <legend>TagAI 主账号</legend>
           <p>
             {{
@@ -1696,6 +1738,25 @@ onUnmounted(() => {
             >
               登录 TagAI 主账号
             </button>
+          </template>
+          <template v-else>
+            <button
+              @click="accountAction('desktop.logout', {}, '已退出 TagAI')"
+            >
+              退出 TagAI
+            </button>
+          </template>
+          <p v-if="desktopBusy || desktopNotice" role="status">
+            {{ desktopBusy ? "正在处理…" : desktopNotice }}
+          </p>
+        </fieldset>
+        <template v-if="settingsTab === 'wallet'">
+          <h3>Binance Agentic Wallet</h3>
+          <fieldset :disabled="desktopBusy">
+          <legend>钱包关联与交易授权</legend>
+          <button @click="accountAction('studio.enableWalletTools', {}, '已为对话和游戏项目启用钱包工具')">为 Agent 启用钱包工具</button>
+          <p>允许 Agent 查询行情、持仓和准备订单。自主交易需要单独授权。</p>
+          <template v-if="!state.desktop?.account">
             <button
               @click="
                 accountAction(
@@ -1725,14 +1786,9 @@ onUnmounted(() => {
             >
               解除登录关联
             </button>
-            <button
-              @click="accountAction('desktop.logout', {}, '已退出 TagAI')"
-            >
-              退出 TagAI
-            </button>
             <p>
               Agent 交易：{{
-                state.desktop.tradingWallet || "未授权"
+                state.desktop.tradingWallet ? (state.desktop.autonomous ? "已授权自主现货交易" : "已授权，逐笔确认") : "未授权"
               }}。登录和发布游戏均不需要交易权限。
             </p>
             <button
@@ -1748,36 +1804,8 @@ onUnmounted(() => {
               撤销 Agent 交易授权
             </button>
           </template>
-          <p v-if="desktopBusy || desktopNotice" role="status">
-            {{ desktopBusy ? "正在处理…" : desktopNotice }}
-          </p>
-        </fieldset>
-        <label
-          >提供商<select v-model="provider">
-            <option value="api">OpenAI · API Key</option>
-            <option v-if="state.codexEnabled" value="codex">
-              本机 Codex · ChatGPT 订阅
-            </option>
-          </select></label
-        >
-        <p v-if="provider === 'codex'" class="caption">
-          仅供本机非商业内测。保存时检查 Codex
-          登录状态；发送对话会使用订阅额度，不会切换到 API 计费。
-        </p>
-        <label v-if="provider === 'api'"
-          >模型名称<input v-model="model" placeholder="gpt-4.1-mini" /></label
-        ><label v-if="provider === 'api'"
-          >API Key<input
-            v-model="key"
-            type="password"
-            autocomplete="off"
-            :placeholder="
-              state.hasKey ? '已保存；留空保持原有密钥' : '输入你自己的 API Key'
-            "
-        /></label>
-        <p class="caption">
-          密钥由 macOS Keychain 加密。对话和工具结果会发送到你所选的模型服务。
-        </p>
+          <p v-if="desktopNotice" role="status">{{ desktopNotice }}</p>
+          </fieldset>
         <label
           >每日 BNB 支出上限<input v-model="dailyBnb" inputmode="decimal"
         /></label>
@@ -1818,21 +1846,12 @@ onUnmounted(() => {
         <p class="caption">
           关闭窗口后任务继续运行；⌘Q 退出应用。睡眠期间不执行监控。
         </p>
-        <div class="settings-actions">
-          <button
-            v-if="state.hasKey || state.keyStored"
-            @click="
-              guarded(async () => {
-                await call('secret.save', { key: '' });
-                await reload();
-              })
-            "
-          >
-            删除密钥
-          </button>
+        </template>
+        <div v-if="settingsTab === 'wallet'" class="settings-actions">
           <button class="primary" @click="saveSettings">保存设置</button>
         </div>
         <p class="down" v-if="error">{{ error }}</p>
+        </div></div>
       </section>
     </div>
   </div>

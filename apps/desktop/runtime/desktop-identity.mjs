@@ -81,6 +81,8 @@ export class DesktopIdentity {
     Object.assign(this, { wallet, changed, send });
     this.revision = 0;
   }
+  set grant(address) { this.grantedAddress = address; this.autonomous = false; }
+  get grant() { return this.grantedAddress; }
   replace(session) {
     this.pendingLogin = null;
     this.revision++;
@@ -92,7 +94,7 @@ export class DesktopIdentity {
   state() {
     if (!this.session || this.session.expiresAt <= Date.now())
       return { account: null, tradingWallet: null };
-    return { account: this.session.account, tradingWallet: this.grant };
+    return { account: this.session.account, tradingWallet: this.grant, ...(this.autonomous && {autonomous:true}) };
   }
   async verified() {
     const s = this.session;
@@ -114,12 +116,13 @@ export class DesktopIdentity {
       throw new Error("请先连接 Binance Agentic Wallet");
     return bscAddress(await this.wallet.address()).toLowerCase();
   }
-  async allowTrade(expected) {
+  async allowTrade(expected, autonomous = false) {
     const s = await this.verified(),
       address = await this.walletAddress();
     if (s !== this.session || address !== expected || !this.state().account)
       throw new Error("账号或钱包已变化");
     this.grant = address;
+    this.autonomous = autonomous;
     this.changed();
   }
   async requireTrade(address) {
@@ -133,7 +136,7 @@ export class DesktopIdentity {
       this.grant !== address.toLowerCase()
     )
       throw new Error(
-        "请在账户与设置中单独授权 Agent 使用当前 Binance 钱包交易",
+        "请在 Binance Agentic Wallet 设置中单独授权 Agent 使用当前 Binance 钱包交易",
       );
   }
   async authenticate(kind, code, expectedWallet, verifier) {
