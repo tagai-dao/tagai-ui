@@ -3,7 +3,6 @@ import {
   access,
   mkdir,
   readdir,
-  readFile,
   readlink,
   writeFile,
 } from "node:fs/promises";
@@ -62,7 +61,7 @@ async function prepare(app) {
     }
     if (occupied)
       throw new Error(
-        "旧版 OhMyGame 正在使用这个工作室。请先保存项目并退出旧编辑器，再点击重试。",
+        "另一个编辑器正在使用这个工作室。请先保存项目并退出旧编辑器，再回到 TagClaw 点击重试。",
       );
   }
   const data = path.join(profile, "data");
@@ -131,13 +130,6 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
   }
   async function start() {
     const { bundle, profile } = await prepare(app);
-    const css = (
-      await Promise.all(
-        ["tagclaw-palette.css", "studio-theme.css"].map((name) =>
-          readFile(new URL(name, import.meta.url), "utf8"),
-        ),
-      )
-    ).join("\n");
     const resources = path.join(bundle, "Contents/Resources");
     const page = pathToFileURL(
       path.join(path.dirname(bundle), "dist/renderer/index.html"),
@@ -221,7 +213,6 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
       } catch (error) { await closeTools(); throw error; }
       const stop = service.stop;
       service.stop = async () => {try {await stop();} finally {await closeTools();}};
-      await wc.insertCSS(css);
       return { wc, page };
     } catch (error) {
       await service?.stop();
