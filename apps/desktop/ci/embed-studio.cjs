@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const asar = require("@electron/asar");
+const { brandRenderer } = require("./studio-brand.cjs");
 const dest = process.argv[2];
 fs.cpSync(
   path.join(__dirname, "studio-plugins"),
@@ -30,9 +31,20 @@ for (const entry of asar.listPackage(archive).filter(name => name.startsWith("/d
   if (asar.statFile(archive, relative).files) continue;
   const target = path.join(dest, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (relative === "dist/renderer/index.html") {
+    // Language changes reload this document. Link the shell theme here so it
+    // survives reloads, without applying it to game/recorder preview pages.
+    const styles = ["tagclaw-palette.css", "studio-theme.css"];
+    for (const style of styles)
+      fs.copyFileSync(path.join(__dirname, "../electron", style), path.join(path.dirname(target), style));
+    const html = asar.extractFile(archive, relative).toString();
+    fs.writeFileSync(target, html.replace("<title>File Edit View Window</title>", "<title>TagClaw</title>")
+      .replace("</head>", styles.map(s => '<link rel="stylesheet" href="./' + s + '">').join("\n") + "</head>"));
+    continue;
+  }
   fs.writeFileSync(target, entry === shellAsset
     ? originalShell.toString().replace(oldCreate, "let t=await Bi(q.id)")
-    : asar.extractFile(archive, relative));
+    : brandRenderer(relative, asar.extractFile(archive, relative)));
 }
 function source(name, digest, extension = "js") {
   const bytes = asar.extractFile(

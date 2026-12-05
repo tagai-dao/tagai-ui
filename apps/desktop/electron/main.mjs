@@ -403,7 +403,7 @@ else {
           if (!folder) throw new Error("请先选择工程");
           const result = await dialog.showSaveDialog(window, {
             defaultPath: "TagClaw-game.zip",
-            filters: [{ name: "OhMyGame 工程", extensions: ["zip"] }],
+            filters: [{ name: "TagClaw 工程", extensions: ["zip"] }],
           });
           if (result.canceled) return null;
           await exportStudioProject(folder, result.filePath, edit);

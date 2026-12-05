@@ -112,7 +112,7 @@ CI 配置模板在 `ci/desktop.yml.example`。维护者可复制到仓库 `.gith
 
 工作室界面沿用 TagClaw 深色底、文字层级和橙色操作提示。宿主与 IDE 共享 `electron/tagclaw-palette.css`；`electron/studio-theme.css` 只映射编辑器界面的样式，不修改工程文件、模板封面或试玩游戏的配色。
 
-沿用旧版的 game-editor 项目和配置目录。升级前先保存并退出旧 OhMyGame；旧实例占用目录时新版会提示重试，不会强制关闭或覆盖。
+游戏工作室在界面中统一显示为 TagClaw。沿用旧版的 game-editor 项目和配置目录，以及原有工程清单、插件 ID 和账户存储；无需重命名或迁移项目。升级前先保存并退出旧编辑器；目录被占用时新版会提示重试，不会强制关闭或覆盖。上游来源和许可证保留在 resources/studio/UPSTREAM.txt。
 
 工作室与 Desktop 共用 TagAI 主账号和模型设置。侧栏点击「登录 TagAI 主账号」直接打开隔离的官网登录窗口；完成官网现有登录流程后自动回到 Desktop，无需复制授权码或连接 Binance。短期回执只能由发起窗口的宿主兑换。桌面会话有效期一天，由系统安全存储加密；编辑器、模型和游戏均拿不到凭据。设备上的项目、草稿、历史及偏好仍属于本机 OS 用户，不是云账号的隔离存储。资产页分别展示 TagAI 绑定地址的 BSC 快照（BNB 和已跟踪社区代币）和 Binance Agentic Wallet 报告的资产，不将两个来源相加。
 

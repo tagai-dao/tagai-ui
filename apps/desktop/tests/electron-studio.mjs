@@ -137,6 +137,18 @@ try {
   const menu = page.getByRole("navigation", {name:"设置分类"});
   await menu.getByRole("button",{name:"Agent",exact:true}).click();
   await waitPane("#/settings/agents");
+  const builtin = editor.getByRole("button", {name: /^(?:打开|Open) TagClaw$/});
+  await builtin.waitFor();
+  assert.doesNotMatch(await editor.locator("body").innerText(), /OhMyGame/);
+  const oldLanguage = await editor.evaluate(() => localStorage.getItem("ohmygame:language"));
+  await editor.evaluate(() => localStorage.setItem("ohmygame:language", "en"));
+  await editor.reload();
+  await editor.getByRole("button", {name:"Open TagClaw",exact:true}).waitFor();
+  await editor.evaluate(prev => prev === null ? localStorage.removeItem("ohmygame:language") : localStorage.setItem("ohmygame:language",prev), oldLanguage);
+  await editor.reload();
+  await builtin.click();
+  await editor.getByText("TagClaw", {exact:true}).filter({visible:true}).first().waitFor();
+  assert.match(await editor.locator(".brand-logo image").first().getAttribute("href"), /^data:image\/svg\+xml;base64,/);
   await menu.getByRole("button",{name:"Binance Agentic Wallet",exact:true}).click();
   await page.getByLabel("每日 BNB 支出上限").waitFor();
   await menu.getByRole("button",{name:"账户",exact:true}).click();
@@ -254,7 +266,7 @@ try {
         "content-type": "application/json",
       },
       body: JSON.stringify({
-        name: "Embedded smoke game",
+        name: "OhMyGame · Embedded smoke game",
         type: "web-game",
         workspacePath,
       }),
@@ -349,7 +361,7 @@ try {
     await assertStudioSurface(".page-sheet");
     if (tab === "项目") {
       await editor
-        .getByText("Embedded smoke game", { exact: true })
+        .getByText("OhMyGame · Embedded smoke game", { exact: true })
         .filter({ visible: true })
         .first()
         .click();

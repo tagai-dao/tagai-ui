@@ -86,7 +86,7 @@ async function run(action: "select" | "caravan" | "export") {
   </p>
   <button :disabled="busy" @click="run('select')">选择 Godot 工程</button>
   <p v-if="!project">
-    选择 project.godot，生成可在 OhMyGame 中编辑的独立工程副本。
+    选择 project.godot，生成可在 TagClaw 游戏工作室中编辑的独立工程副本。
   </p>
   <article v-else class="skill-card">
     <h3>{{ project.name }}</h3>
@@ -115,12 +115,12 @@ async function run(action: "select" | "caravan" | "export") {
     <button :disabled="busy" @click="testDraft">验证当前草稿</button>
     <p v-if="testResult" role="status">{{ testResult }}</p>
     <button class="primary" :disabled="busy" @click="run('export')">
-      {{ busy ? "处理中…" : "导出 OhMyGame 工程" }}
+      {{ busy ? "处理中…" : "导出 TagClaw 工程" }}
     </button>
   </article>
   <button :disabled="busy" @click="run('caravan')">从商队 Web 模板开始</button>
   <p v-if="archive" role="status">
-    已导出 {{ archive }}。将 ZIP 拖入 OhMyGame 的项目页即可导入。
+    已导出 {{ archive }}。将 ZIP 拖入 TagClaw 游戏工作室的「项目」页即可导入。
   </p>
   <p v-if="error" role="alert" class="notice">{{ error }}</p>
 </template>
