@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch, nextTick } from "vue";
 import TradeReview from "./components/TradeReview.vue";
 import TradeTicket from "./components/TradeTicket.vue";
+import ChatQuestion from "./components/ChatQuestion.vue";
 const tradeSeed = ref({ id: 0, token: "" });
 import StudioPane from "./components/StudioPane.vue";
 const assetWalletError = ref(""),
@@ -82,7 +83,7 @@ const balance = ref<any>(null),
   feed = ref<any>(null),
   skills = ref<any>(null),
   selected = ref<any>(null);
-const busy = ref(false),
+const submitting = ref(false),
   marketBusy = ref(false),
   error = ref(""),
   stream = ref(""),
@@ -170,12 +171,43 @@ const taskForm = ref({
 const conversation = computed(() =>
   state.value.conversations.find((row: any) => row.id === current.value),
 );
+const chatState = ref<any>(null), chatReadError = ref(""), chatRevision = ref(0);
+const readingChat = ref(false);
+const busy = computed(() => submitting.value || !!chatState.value?.running || readingChat.value);
+// Only watch the visible Desktop conversation. Discard a late read when the
+// user opens another chat or leaves; idle chats do not poll the daemon.
+watch([() => section.value === "对话" ? conversation.value?.studioRoute : null, chatRevision], ([route], [previous], onCleanup) => {
+  if (route !== previous) chatState.value = null;
+  chatReadError.value = "";
+  readingChat.value = !!route;
+  if (!route) return;
+  const id = current.value;
+  let active = true, timer: ReturnType<typeof setTimeout>;
+  onCleanup(() => { active = false; clearTimeout(timer); });
+  async function read() {
+    try {
+      const snapshot = await call("studio.chatState", {id});
+      if (!active) return;
+      chatState.value = snapshot;
+      if (snapshot.running) timer = setTimeout(read, 600);
+    } catch(e:any) {
+      if (active) chatReadError.value = e.message;
+    } finally { if (active) readingChat.value = false; }
+  }
+  void read();
+}, {flush:"sync"});
+async function chatAction(action:string, fields:Record<string,unknown> = {}) {
+  const id = current.value;
+  await guarded(() => call("studio.chatAction",{id,action,...fields}));
+  if (current.value === id) chatRevision.value++;
+}
 const chatTimeline = computed<any[]>(() =>
   orderTimeline(
-    conversation.value?.messages || [],
+    [...(conversation.value?.messages || []), ...(chatState.value?.messages || [])],
     state.value.orders || [],
     state.value.orderEvents || [],
     current.value,
+    chatState.value?.orderScope,
   ),
 );
 const messagesPane = ref<HTMLElement | null>(null),
@@ -190,7 +222,7 @@ watch(current, () => {
   followMessages.value = true;
 });
 watch(
-  () => [current.value, chatTimeline.value.length, stream.value],
+  () => [current.value, chatTimeline.value.length, chatState.value?.messages.at(-1)?.text, stream.value],
   async () => {
     if (!followMessages.value) return;
     await nextTick();
@@ -460,7 +492,6 @@ function refreshOnFocus() {
 }
 async function navigate(value: string) {
   if (value === "游戏工作室") studioGo("home");
-  if (value === "对话" && conversation.value?.studioRoute) studioGo(conversation.value.studioRoute);
   section.value = value;
   if (value === "市场") await loadMarket();
   if (value === "资产") {
@@ -499,28 +530,26 @@ async function navigate(value: string) {
 async function newChat() {
   const row = await call("conversation.new");
   current.value = row.id;
-  studioGo("home");
   await reload();
   section.value = "对话";
 }
 async function send(text = prompt.value) {
   if (!text.trim() || busy.value) return;
-  busy.value = true;
+  submitting.value = true;
   stream.value = "";
   prompt.value = "";
   error.value = "";
   try {
     if (!current.value) await newChat();
     const id = current.value;
-    const route = await call("studio.chat", {id,text});
-    studioGo(route);
-    section.value = "对话";
+    await call("studio.chat", {id,text});
+    if (current.value === id) chatRevision.value++;
   } catch (e: any) {
     error.value = e.message;
     prompt.value = text;
     if (/model|provider|模型|agent.*available/i.test(e.message)) openSettings("agents");
   } finally {
-    busy.value = false;
+    submitting.value = false;
     stream.value = "";
     toolName.value = "";
     try {
@@ -657,6 +686,12 @@ onMounted(async () => {
       if (editingPreferences.value && event.settingsSection && settingsGroups.some(group => group.items.some(([id]) => id === event.settingsSection))) settingsTab.value = event.settingsSection;
     }
     if (event.type === "studio-reveal") section.value = "游戏工作室";
+    if (event.type === "desktop-chat-reveal") {
+      current.value = event.id;
+      section.value = "对话";
+      chatRevision.value++;
+      void guarded(reload);
+    }
     if (event.type === "resume") refreshOnFocus();
     if (event.type === "delta" && event.id === current.value)
       stream.value += event.text;
@@ -763,7 +798,6 @@ onUnmounted(() => {
           :key="row.id"
           @click="
             current = row.id;
-            studioGo(row.studioRoute || 'home');
             section = '对话';
           "
         >
@@ -810,8 +844,10 @@ onUnmounted(() => {
       <div v-if="error" class="error-banner" role="alert">
         {{ error }}<button @click="error = ''">×</button>
       </div>
-      <template v-if="section === '对话' && !studioRequest.tab.startsWith('conversation/')">
-        <section v-if="!conversation?.messages.length && !busy" class="welcome">
+      <template v-if="section === '对话'">
+        <div v-if="chatReadError" class="error-banner" role="alert">{{ chatReadError }} <button @click="chatRevision++">重试</button></div>
+        <div v-else-if="chatState?.error" class="error-banner" role="alert">{{ chatState.error }}</div>
+        <section v-if="!conversation?.studioRoute && !chatTimeline.length && !busy" class="welcome">
           <div class="eyebrow accent">YOUR AGENT. YOUR WORLD.</div>
           <h1>把想法，变成链上行动<span>。</span></h1>
           <p>
@@ -859,6 +895,14 @@ onUnmounted(() => {
                 }}
               </div>
               <p v-if="message.text" class="message-text">{{ message.text }}</p>
+              <template v-if="message.approval">
+                <pre>{{ json(message.approval) }}</pre>
+                <button @click="chatAction('deny',{requestId:message.requestId})">拒绝</button>
+                <button @click="chatAction('allow',{requestId:message.requestId})">仅允许本次</button>
+              </template>
+              <ChatQuestion v-if="message.questions" :key="message.requestId" :questions="message.questions"
+                @answer="answers => chatAction('answer',{requestId:message.requestId,answers})"
+                @dismiss="chatAction('dismiss',{requestId:message.requestId})" />
               <details
                 v-if="message.result"
                 :open="message.name === 'prepare_operation'"
@@ -940,7 +984,7 @@ onUnmounted(() => {
               </p>
             </div>
           </template>
-          <article v-if="busy" class="message assistant">
+          <article v-if="busy && (!chatState?.messages.length || chatState.messages.at(-1)?.role !== 'assistant')" class="message assistant">
             <div class="message-label">
               ✦ TagClaw <span class="pulse">●</span>
             </div>
@@ -957,20 +1001,21 @@ onUnmounted(() => {
             v-model="prompt"
             rows="3"
             placeholder="想了解哪个代币？或告诉我你想完成什么…"
-            :disabled="busy"
+            :disabled="busy || !!chatReadError"
             @keydown.enter.exact.prevent="send()"
           ></textarea>
           <div class="composer-bottom">
             <span>工作室 Agent</span><button
               v-if="busy"
-              @click="call('chat.cancel', { id: current })"
+              :disabled="!chatState?.activeTurn"
+              @click="chatAction('cancel',{turnId:chatState.activeTurn})"
             >
               停止</button
             ><button
               v-else
               class="send-button"
               @click="send()"
-              :disabled="!prompt.trim()"
+              :disabled="!prompt.trim() || !!chatReadError"
             >
               ↑
             </button>
@@ -978,7 +1023,7 @@ onUnmounted(() => {
         </div>
       </template>
       <StudioPane
-        v-else-if="(section === '游戏工作室' || section === '对话') && !suspendedEditor"
+        v-else-if="section === '游戏工作室' && !suspendedEditor"
         :request="studioRequest"
         :obscured="settingsOpen || walletDialog"
         :account-name="state.desktop?.account?.name || ''"

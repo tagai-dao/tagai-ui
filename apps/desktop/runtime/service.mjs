@@ -204,6 +204,8 @@ export class Service {
           body: p.bytes,
         });
       }
+      case "studio.findChatInternal":
+        return this.store.list("conversation").find(row => row.studioRoute === p.route)?.id ?? null;
       case "studio.conversationInternal": {
         const row = this.store.get("conversation", p.id);
         if (!row) throw Error("找不到对话");

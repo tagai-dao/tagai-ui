@@ -50,8 +50,8 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const app = await _electron.launch({
-  executablePath: createRequire(import.meta.url)("electron"),
-  args: [".", "--user-data-dir=" + dir],
+  executablePath: process.env.TAGCLAW_EXECUTABLE || createRequire(import.meta.url)("electron"),
+  args: [...(process.env.TAGCLAW_EXECUTABLE ? [] : ["."]), "--user-data-dir=" + dir],
   env: { ...process.env, ELECTRON_RUN_AS_NODE: "" },
 });
 try {
@@ -105,14 +105,14 @@ try {
   }, server.address().port);
   await p.evaluate(provider => window.tagclaw.invoke("studio.selectAgent",{provider,id:"test"}),provider);
   await p.evaluate(() => window.tagclaw.invoke("studio.enableWalletTools"));
-  const { id } = await p.evaluate(() =>
-    window.tagclaw.invoke("conversation.new"),
-  );
-  const route = await p.evaluate(
-    (id) => window.tagclaw.invoke("studio.chat", { id, text: "Test fixture" }),
-    id,
-  );
-  assert.match(route, /^conversation\/[a-f0-9-]+\/[a-f0-9-]+$/);
+  const newChat = p.getByRole("button", {name:/＋ 新对话/});
+  await newChat.click();
+  const composer = p.locator(".composer textarea");
+  await composer.fill("Test fixture");
+  await composer.press("Enter");
+  await p.locator(".messages .assistant").getByText("Agent integration fixture", {exact:true}).waitFor();
+  await p.locator(".messages .tool").first().waitFor();
+  assert.equal(await p.locator(".studio-shell").count(), 0);
   for (let i = 0; i < 100 && !seen.some((s) => s.result); i++)
     await p.waitForTimeout(150);
   assert(
@@ -120,6 +120,17 @@ try {
       JSON.stringify(s.result?.content)?.includes("instructions"),
     ),
   );
+  await newChat.click();
+  await p.locator(".welcome").waitFor();
+  await p.locator(".recent").getByRole("button", {name:"Test fixture",exact:true}).click();
+  await p.locator(".messages").getByText("Agent integration fixture",{exact:true}).waitFor();
+  assert.equal(await p.locator(".studio-shell").count(), 0);
+  assert.ok(!e.url().includes("#/projects/"), "The hidden IDE should not navigate to a general chat");
+  await composer.fill("Follow-up");
+  await composer.press("Enter");
+  await p.locator(".messages .user").getByText("Follow-up",{exact:true}).waitFor();
+  await p.locator(".messages .assistant").getByText("Agent integration fixture",{exact:true}).nth(1).waitFor();
+  console.log("Desktop chat: tool results, follow-up and reopened history in the native UI");
 } finally {
   await app.close();
   server.close();

@@ -5,7 +5,8 @@ export function orderState(order, now = Date.now()) {
     ? "EXPIRED"
     : order.status;
 }
-export function orderTimeline(messages, orders, events, conversationId) {
+export function orderTimeline(messages, orders, events, conversationId, studioScope) {
+  const belongs = row => row.conversationId === conversationId || (!!studioScope && row.conversationId === studioScope);
   return [
     ...messages.map((message, index) => ({
       kind: "message",
@@ -14,7 +15,7 @@ export function orderTimeline(messages, orders, events, conversationId) {
       message,
     })),
     ...orders
-      .filter((row) => row.conversationId === conversationId)
+      .filter(belongs)
       .map((order) => ({
         kind: "order",
         id: `order:${order.id}`,
@@ -22,7 +23,7 @@ export function orderTimeline(messages, orders, events, conversationId) {
         order,
       })),
     ...events
-      .filter((row) => row.conversationId === conversationId)
+      .filter(belongs)
       .map((message) => ({
         kind: "message",
         id: `event:${message.id}`,
