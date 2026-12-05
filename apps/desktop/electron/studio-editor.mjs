@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { validateValue } from "../runtime/studio-edit.mjs";
 import { startStudioTools } from "./studio-tools.mjs";
 import { studioAccount } from "./studio-account.mjs";
+import { chatTranscript } from "./chat-transcript.mjs";
 
 async function initializeSetting(file, settings) {
   try {
@@ -93,7 +94,7 @@ const routes = new Map(
   }),
 );
 
-export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeTool) {
+export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeTool, findDesktopChat) {
   let view,
     service,
     starting,
@@ -209,9 +210,12 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
         page,
         trusted,
         account: studioAccount({ profile, getAccount, getKey, notify }),
-        reveal: () => {
+        reveal: async target => {
+          const route = "conversation/"+target.projectId+"/"+target.conversationId;
+          const id = await findDesktopChat(route);
           owner.show();
-          notify({ type: "studio-reveal" });
+          notify(id ? {type:"desktop-chat-reveal",id} : {type:"studio-reveal"});
+          return !!id;
         },
       });
       } catch (error) { await closeTools(); throw error; }
@@ -236,6 +240,12 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
   }
   let previousEditorHash;
   const chatRoute = /^conversation\/([a-f0-9-]{36})\/([a-f0-9-]{36})$/i;
+  async function chatEndpoint(route) {
+    const match = chatRoute.exec(route);
+    if (!match) throw Error("无效对话");
+    await ensureStarted();
+    return "/projects/"+match[1]+"/conversations/"+match[2];
+  }
   async function navigate(tab) {
     if ((!routes.has(tab) && tab !== "resume-project" && tab !== "restore-editor" && !chatRoute.test(tab)) || disposed)
       throw new Error("无效工作室页面");
@@ -354,10 +364,24 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
       return "conversation/"+project.id+"/"+chat.id;
     },
     async prompt(route,text) {
-      const match = chatRoute.exec(route);
-      if (!match) throw Error("无效工作室对话");
-      await ensureStarted();
-      return service.post("/projects/"+match[1]+"/conversations/"+match[2]+"/turns",{prompt:text});
+      const base = await chatEndpoint(route);
+      return service.post(base+"/turns",{prompt:text});
+    },
+    async chatState(row) {
+      const base = await chatEndpoint(row.studioRoute);
+      const detail = await service.post(base,undefined,"GET");
+      return {...chatTranscript(detail, row.messages.length > 0), orderScope: "studio:"+path.join(app.getPath("userData"),"chat-workspaces",row.id)};
+    },
+    async chatAction(route, {action, requestId, turnId, answers}) {
+      const base = await chatEndpoint(route);
+      if (action === "cancel" && /^[\w-]{1,100}$/.test(turnId ?? ""))
+        return service.post(base+"/turns/"+turnId+"/cancel",{});
+      if (typeof requestId !== "string" || !requestId || requestId.length > 512) throw Error("无效的交互请求");
+      if (action === "allow" || action === "deny")
+        return service.post(base+"/approvals/"+encodeURIComponent(requestId),{decision:action});
+      if (action === "answer" || action === "dismiss")
+        return service.post(base+"/questionnaire",{requestId,...(action === "dismiss" ? {cancelled:true} : {answers})});
+      throw Error("未知对话操作");
     },
     currentProject() {
       const url = view?.webContents.getURL();

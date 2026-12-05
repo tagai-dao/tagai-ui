@@ -129,6 +129,7 @@ function createWindow() {
     loadKey,
     emitToWindow,
     params => send({method:"studio.toolInternal",params}),
+    route => send({method:"studio.findChatInternal",params:{route}}),
   );
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let rendererRecoveries = 0;
@@ -328,6 +329,10 @@ else {
         if (method === "studio.agentModels") return studio.agentModels();
         if (method === "studio.selectAgent") return studio.selectAgent(params);
         if (method === "studio.enableWalletTools") return studio.enableWalletTools();
+        if (method === "studio.chatState" || method === "studio.chatAction") {
+          const row = await send({method:"studio.conversationInternal",params:{id:params.id}});
+          return method === "studio.chatState" ? studio.chatState(row) : studio.chatAction(row.studioRoute,params);
+        }
         if (method === "studio.chat") {
           if (typeof params.text !== "string" || !params.text.trim() || params.text.length > 16000) throw Error("无效消息");
           const row = await send({method:"studio.conversationInternal",params:{id:params.id}});

@@ -76,9 +76,9 @@ export async function mountStudio({
     },
     requestAttention: () => app.dock?.bounce("informational"),
     log: (message) => mainLog.line(message),
-    open: (target) => {
+    open: async (target) => {
+      if (await reveal(target)) return; // Desktop conversations never navigate the project editor.
       notificationTarget = target;
-      reveal();
       wc.send("ohmygame:notification-target");
     },
   });
