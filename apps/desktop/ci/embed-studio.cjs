@@ -16,6 +16,24 @@ const { execFileSync } = require("node:child_process");
 execFileSync(process.execPath, [path.join(__dirname,"studio-wallet-plugin.mjs"), path.join(dest,"tagclaw-plugins/wallet")]);
 const resources = "OhMyGame.app/Contents/Resources";
 const root = "./" + resources + "/app.asar/dist/desktop/";
+// Keep the verified upstream .app intact. Stage its small renderer tree with
+// one reviewed change to the Project toolbar's New conversation action.
+const archive = path.join(dest, resources, "app.asar");
+const shellAsset = "/dist/renderer/assets/project-shell-Bpf59urw.js";
+const originalShell = asar.extractFile(archive, shellAsset.slice(1));
+const oldCreate = "let e=E.settings.model,t=await Bi(q.id,e&&en(e.provider)?e:void 0)";
+if (crypto.createHash("sha256").update(originalShell).digest("hex") !== "68996929469014d4bdbdb82d81d272b449576945b234b1543a2476c940e32556" ||
+    originalShell.toString().split(oldCreate).length !== 2)
+  throw new Error("Review the project new-conversation adapter for this release");
+for (const entry of asar.listPackage(archive).filter(name => name.startsWith("/dist/renderer/"))) {
+  const relative = entry.slice(1);
+  if (asar.statFile(archive, relative).files) continue;
+  const target = path.join(dest, relative);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, entry === shellAsset
+    ? originalShell.toString().replace(oldCreate, "let t=await Bi(q.id)")
+    : asar.extractFile(archive, relative));
+}
 function source(name, digest, extension = "js") {
   const bytes = asar.extractFile(
     path.join(dest, resources, "app.asar"),

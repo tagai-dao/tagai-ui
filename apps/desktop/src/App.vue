@@ -99,31 +99,42 @@ const editorSettingsRequest = ref({ tab: "settings/general", id: 0 });
 const editingPreferences = computed(() => settingsOpen.value && !["wallet", "account", "about"].includes(settingsTab.value));
 const suspendedEditor = ref(false);
 watch(settingsOpen, open => { if (!open) suspendedEditor.value = false; });
-type AgentModel = {provider:string,id:string,name:string};
+type AgentModel = {provider:string,id:string,name:string,nativeReasoningLevels?:string[]};
 const agentOptions = ref<AgentModel[]>([]);
 const selectedAgent = ref("");
+const selectedEffort = ref("");
+const agentSaving = ref(false);
+const agentKey = (item:AgentModel) => JSON.stringify([item.provider,item.id]);
+const availableEfforts = computed(() => agentOptions.value.find(m => agentKey(m) === selectedAgent.value)?.nativeReasoningLevels ?? []);
+const effortLabels:Record<string,string> = {low:"低",medium:"中",high:"高",xhigh:"极高",max:"最高"};
 const agentMessage = ref("");
 let agentLoad = 0;
 async function loadAgentChoices() {
   const revision = ++agentLoad;
   agentMessage.value = "正在读取 Agent…";
   try {
-    const {models,defaultModel} = await call("studio.agentModels");
+    const {models,defaultModel,defaultNativeReasoningLevel} = await call("studio.agentModels");
     if (revision !== agentLoad) return;
     agentOptions.value = models;
-    selectedAgent.value = defaultModel ? JSON.stringify([defaultModel.provider,defaultModel.id]) : "";
+    selectedAgent.value = defaultModel ? agentKey(defaultModel) : "";
+    selectedEffort.value = availableEfforts.value.includes(defaultNativeReasoningLevel) ? defaultNativeReasoningLevel : availableEfforts.value[0] ?? "";
     agentMessage.value = models.length ? "" : "启用 Agent 或连接服务商后，刷新可用模型。";
   } catch(e:any) { if(revision === agentLoad) agentMessage.value = e.message; }
 }
-async function chooseAgent(event:Event) {
-  const value = (event.target as HTMLSelectElement).value;
-  if (!value) return;
-  const [provider,id] = JSON.parse(value);
+async function chooseAgent(value:string, effort:string) {
+  const model = agentOptions.value.find(item => agentKey(item) === value);
+  if (!model || agentSaving.value) return;
+  const levels = model.nativeReasoningLevels ?? [];
+  const nativeReasoningLevel = levels.includes(effort) ? effort : levels[0];
+  ++agentLoad;
+  agentSaving.value = true;
   try {
-    await call("studio.selectAgent",{provider,id});
+    await call("studio.selectAgent",{provider:model.provider,id:model.id,nativeReasoningLevel});
     selectedAgent.value = value;
-    agentMessage.value = "已设为新对话和游戏项目的默认 Agent";
+    selectedEffort.value = nativeReasoningLevel ?? "";
+    agentMessage.value = "已保存，新对话将使用此设置";
   } catch(e:any) {await loadAgentChoices();agentMessage.value=e.message;}
+  finally {agentSaving.value = false;}
 }
 function openSettings(tab = "general") {
   const native = !["wallet", "account", "about"].includes(tab);
@@ -1706,11 +1717,14 @@ onUnmounted(() => {
         </nav>
         <div class="settings-content" :class="{native:editingPreferences}">
         <div v-if="settingsTab === 'agents'" class="agent-default">
-          <label>默认 Agent <select :value="selectedAgent" @change="chooseAgent">
+          <label>默认 Agent <select :value="selectedAgent" :disabled="agentSaving" @change="chooseAgent(($event.target as HTMLSelectElement).value, selectedEffort)">
             <option disabled value="">选择可用模型</option>
             <option v-for="item in agentOptions" :key="JSON.stringify([item.provider,item.id])" :value="JSON.stringify([item.provider,item.id])">{{ item.provider }} · {{ item.name }}</option>
           </select></label>
-          <button @click="loadAgentChoices">刷新</button>
+          <label v-if="availableEfforts.length">推理档位 <select :value="selectedEffort" :disabled="agentSaving" @change="chooseAgent(selectedAgent, ($event.target as HTMLSelectElement).value)">
+            <option v-for="level in availableEfforts" :key="level" :value="level">{{ effortLabels[level] ?? level }}</option>
+          </select></label>
+          <button :disabled="agentSaving" @click="loadAgentChoices">刷新</button>
           <small v-if="agentMessage" role="status">{{ agentMessage }}</small>
         </div>
         <StudioPane v-if="editingPreferences" preferences-only :request="editorSettingsRequest" :obscured="walletDialog" :account-name="state.desktop?.account?.name || ''" :account-id="state.desktop?.account?.id" :model-label="''" account-error="" @account-settings="openSettings('account')" />

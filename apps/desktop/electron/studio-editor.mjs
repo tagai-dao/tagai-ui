@@ -139,7 +139,7 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
     ).join("\n");
     const resources = path.join(bundle, "Contents/Resources");
     const page = pathToFileURL(
-      path.join(resources, "app.asar/dist/renderer/index.html"),
+      path.join(path.dirname(bundle), "dist/renderer/index.html"),
     ).href;
     const { mountStudio } = await import(
       pathToFileURL(path.join(path.dirname(bundle), "embedded-host.mjs")).href
@@ -300,20 +300,30 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
     },
     async agentModels() {
       await ensureStarted();
-      const {models,defaultModel} = await service.post("/models?runtimes=1",undefined,"GET");
-      return {models,defaultModel};
+      const {models,defaultModel,defaultNativeReasoningLevel} = await service.post("/models?runtimes=1",undefined,"GET");
+      return {models,defaultModel,defaultNativeReasoningLevel};
     },
-    async selectAgent({provider,id}) {
-      const {models} = await this.agentModels();
+    async selectAgent({provider,id,nativeReasoningLevel}) {
+      const {models,defaultModel,defaultNativeReasoningLevel} = await this.agentModels();
       const model = models.find(item => item.provider === provider && item.id === id);
       if (!model) throw Error("此 Agent 模型暂不可用，请刷新列表");
-      const providers = await service.post("/models",undefined,"GET");
-      const levels = providers.models.find(item => item.provider === provider && item.id === id)?.reasoningLevels;
       const config = {model:{provider,id}};
-      if (levels?.length)
-        config.reasoningLevel = levels.includes("off") ? "off" : levels[0];
+      const levels = model.nativeReasoningLevels ?? [];
+      if (nativeReasoningLevel !== undefined && !levels.includes(nativeReasoningLevel))
+        throw Error("此模型不支持所选推理档位，请刷新后重试");
+      if (levels.length) {
+        const saved = defaultModel?.provider === provider && defaultModel.id === id && defaultNativeReasoningLevel;
+        config.nativeReasoningLevel = nativeReasoningLevel ?? (levels.includes(saved) ? saved : levels[0]);
+      } else {
+        const providers = await service.post("/models",undefined,"GET");
+        const piLevels = providers.models.find(item => item.provider === provider && item.id === id)?.reasoningLevels;
+        if (piLevels?.length) config.reasoningLevel = piLevels.includes("off") ? "off" : piLevels[0];
+      }
       await service.post("/models/default", config,"PUT");
-      return true;
+      const {wc,page} = await ensureStarted();
+      if (!wc.isDestroyed() && wc.getURL().split("#")[0] === page)
+        await wc.executeJavaScript('window.dispatchEvent(new Event("ohmygame-models-changed"))');
+      return config;
     },
     async pauseAgents() { await service?.pauseAgents(); },
     async enableWalletTools() {
