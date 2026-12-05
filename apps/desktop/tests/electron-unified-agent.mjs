@@ -1,6 +1,6 @@
 import { _electron } from "playwright";
 import { createRequire } from "node:module";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
 import { tmpdir } from "node:os";
@@ -120,12 +120,34 @@ try {
       JSON.stringify(s.result?.content)?.includes("instructions"),
     ),
   );
+  // Keep both raw projects registered. Only Studio's visible index is filtered.
+  const workspacePath = path.join(dir,"real-game");
+  await mkdir(workspacePath);
+  const gameId = await e.evaluate(async workspacePath => {
+    const game = await window.api("/projects", "POST", {name:"TagClaw Desktop",type:"general",workspacePath});
+    const raw = await window.api("/projects");
+    if (raw.filter(p => p.name === "TagClaw Desktop").length !== 2) throw Error("Expected same-named chat and game");
+    return game.id;
+  }, workspacePath);
+  await p.getByRole("button", {name:/游戏工作室/}).first().click();
+  const sameName = e.locator(".project-card-open").filter({hasText:"TagClaw Desktop"});
+  await p.getByRole("button", {name:"项目",exact:true}).click();
+  await e.locator(".projects-import-region").waitFor();
+  await sameName.first().waitFor();
+  assert.equal(await sameName.count(), 1, "Projects should show only the real game");
+  await p.getByRole("button", {name:"首页",exact:true}).click();
+  await e.locator(".home-page").waitFor();
+  await sameName.first().waitFor();
+  assert.equal(await sameName.count(), 1, "Studio home should omit the Desktop chat");
+  await sameName.click();
+  await e.locator(".project-frame").first().waitFor();
+  assert.ok(e.url().includes("#/projects/"+gameId), "Same-name genuine project must remain openable");
   await newChat.click();
   await p.locator(".welcome").waitFor();
   await p.locator(".recent").getByRole("button", {name:"Test fixture",exact:true}).click();
   await p.locator(".messages").getByText("Agent integration fixture",{exact:true}).waitFor();
   assert.equal(await p.locator(".studio-shell").count(), 0);
-  assert.ok(!e.url().includes("#/projects/"), "The hidden IDE should not navigate to a general chat");
+  assert.ok(e.url().includes("#/projects/"+gameId), "Opening Desktop history must not navigate the hidden IDE to the chat");
   await composer.fill("Follow-up");
   await composer.press("Enter");
   await p.locator(".messages .user").getByText("Follow-up",{exact:true}).waitFor();
