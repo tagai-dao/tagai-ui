@@ -20,6 +20,10 @@ const root = "./" + resources + "/app.asar/dist/desktop/";
 // Keep the verified upstream .app intact. Stage its small renderer tree with
 // one reviewed change to the Project toolbar's New conversation action.
 const archive = path.join(dest, resources, "app.asar");
+const projectListAsset = "/dist/renderer/assets/image-preview-CodnPY6n.js";
+const listCall = "async function Fj(){return Y(`/projects`)}";
+if (asar.extractFile(archive, projectListAsset.slice(1)).toString().split(listCall).length !== 2)
+  throw new Error("Review the embedded listProjects adapter for this release");
 const shellAsset = "/dist/renderer/assets/project-shell-Bpf59urw.js";
 const originalShell = asar.extractFile(archive, shellAsset.slice(1));
 const oldCreate = "let e=E.settings.model,t=await Bi(q.id,e&&en(e.provider)?e:void 0)";
@@ -31,6 +35,13 @@ for (const entry of asar.listPackage(archive).filter(name => name.startsWith("/d
   if (asar.statFile(archive, relative).files) continue;
   const target = path.join(dest, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (entry === projectListAsset) {
+    fs.copyFileSync(path.join(__dirname, "studio-project-list.mjs"), path.join(path.dirname(target), "tagclaw-project-list.js"));
+    const branded = brandRenderer(relative, asar.extractFile(archive, relative));
+    fs.writeFileSync(target, 'import {studioProjects as tagclawStudioProjects} from "./tagclaw-project-list.js";\n' +
+      branded.replace(listCall, 'async function Fj(){return tagclawStudioProjects(await Y(`/projects`),window.tagclawChatWorkspaceRoots)}'));
+    continue;
+  }
   if (relative === "dist/renderer/index.html") {
     // Language changes reload this document. Link the shell theme here so it
     // survives reloads, without applying it to game/recorder preview pages.
@@ -86,6 +97,11 @@ fs.writeFileSync(
       "",
     ) +
     `
+if (process.isMainFrame) {
+  const prefix = "--tagclaw-chat-roots=";
+  const roots = process.argv.find(arg => arg.startsWith(prefix));
+  if (roots) electron_1.contextBridge.exposeInMainWorld("tagclawChatWorkspaceRoots", JSON.parse(roots.slice(prefix.length)));
+}
 if (process.isMainFrame) window.addEventListener("DOMContentLoaded", () => {
   // A project opens the upstream picker on its recent-model card. Open its
   // own full catalog first; Back still gives access to effort and fast mode.

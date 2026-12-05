@@ -3,6 +3,7 @@ import {
   access,
   mkdir,
   readdir,
+  realpath,
   readlink,
   writeFile,
 } from "node:fs/promises";
@@ -139,12 +140,15 @@ export function embeddedStudio(app, owner, getAccount, getKey, notify, invokeToo
     );
     // Use the original editor profile so existing localStorage, cookies and preferences survive.
     const studioSession = session.fromPath(profile);
+    const userData = app.getPath("userData");
+    const chatRoots = [...new Set([userData, await realpath(userData)].map(dir => path.join(dir,"chat-workspaces")))];
     view = new WebContentsView({
       webPreferences: {
         session: studioSession,
         sandbox: true,
         nodeIntegration: false,
         contextIsolation: true,
+        additionalArguments: ["--tagclaw-chat-roots="+JSON.stringify(chatRoots)],
         preload: path.join(path.dirname(bundle), "embedded-preload.cjs"),
       },
     });
