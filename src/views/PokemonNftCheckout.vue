@@ -3,6 +3,7 @@ import {computed,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {formatEther,isAddress,parseEther,zeroAddress,type Address} from 'viem'
 import {useAccountStore} from '@/stores/web3'
+import {usePrivyStore} from '@/stores/privy'
 import {useChainStore} from '@/stores/chain'
 import {getPreparedWalletClient,getReadOnlyClient} from '@/utils/wallets'
 import {indexBrokerNftAbi,erc20NutboxAbi} from '@/utils/nutboxNft'
@@ -12,13 +13,14 @@ import {buyerHandleCall} from '@/utils/v15/buyer'
 const token='0xfa81c13f979f0dff4a40b68c4aba147fa0723333'
 const nft='0xe86c2e52a5ebaf4afd18020834d5c771aff59cde'
 const accounts=useAccountStore(), chain=useChainStore(), route=useRoute()
+const privy=usePrivyStore()
 const requested=computed(()=>String(route.query.wallet ?? '').toLowerCase())
 const busy=ref(false), message=ref(''), done=ref(false)
 type Step={action:'swap'|'approve'|'mint',account:Address,amount:bigint,shortfall?:bigint,fee:bigint,price:bigint,quote?:CurveQuote}
 const step=shallowRef<Step>()
 function account():Address {
   const address=accounts.ethConnectAddress as Address
-  if(chain.activeChainId!==56 || !accounts.getAccountInfo || !isAddress(address || '') || address.toLowerCase()!==requested.value)
+  if(chain.activeChainId!==56 || accounts.getAccountInfo?.walletType!==1 || !privy.viemWalletClient || !isAddress(address || '') || address.toLowerCase()!==requested.value)
     throw Error('请使用参赛的 TagAI 账号与钱包，并切换到 BSC。')
   return address
 }
@@ -93,17 +95,24 @@ async function run(sign:boolean) {
   busy.value=true
   try {
     const owner=account()
+    const signer=privy.viemWalletClient
+    if(!signer) throw Error('正在恢复 TagAI 的 Privy 钱包。钱包就绪后会自动报价。')
+    const addresses=await signer.getAddresses()
+    if(!addresses.some(address=>address.toLowerCase()===owner.toLowerCase()) || account()!==owner)
+      throw Error('当前 Privy 钱包与参赛账号不匹配，请重新连接 TagAI。')
     let order=await reconcile(owner)
     if(order.completed){done.value=true;message.value='已铸造，请返回游戏验证持仓。';return}
     if(!sign){step.value=await prepare();message.value='';return}
     const approvedFee=step.value?.fee
+    let maySwap=step.value?.action==='swap'
     while(!done.value){
       const s=step.value
       if(!s || account()!==s.account)throw Error('请刷新报价。')
       const t=await terms(s.account)
       if(account()!==s.account || t.price!==s.price || t.fee!==approvedFee)throw Error('钱包或价格已变，请刷新报价。')
       if(s.action==='swap' && s.quote){
-        if(order.swapped || t.price-t.balance!==s.shortfall || s.quote.amountOut*9950n/10000n<t.price-t.balance)throw Error('余额已变，请刷新报价。')
+        if(!maySwap || order.swapped || t.price-t.balance!==s.shortfall || s.quote.amountOut*9950n/10000n<t.price-t.balance)throw Error('余额已变，请刷新报价。')
+        maySwap=false
         await executeCurve(s.quote,zeroAddress,50,undefined,hash=>save(owner,{...order,pending:{phase:'swap',hash}}))
         await reconcile(owner)
       } else {
@@ -127,12 +136,19 @@ async function run(sign:boolean) {
   } catch(e){if(e instanceof AlreadyOwnsNft)done.value=true;step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
   finally{busy.value=false}
 }
-watch(()=>[accounts.ethConnectAddress,accounts.getAccountInfo?.twitterId,requested.value,chain.activeChainId],
-  ()=>{if(accounts.ethConnectAddress?.toLowerCase()===requested.value && accounts.getAccountInfo && chain.activeChainId===56) void run(false)},
+watch(()=>[accounts.ethConnectAddress,accounts.getAccountInfo?.twitterId, accounts.getAccountInfo?.walletType, privy.viemWalletClient, requested.value,chain.activeChainId],
+  ()=>{
+    if(accounts.ethConnectAddress?.toLowerCase()===requested.value && accounts.getAccountInfo?.walletType===1 && privy.viemWalletClient && chain.activeChainId===56) {
+      void run(false)
+    } else {
+      step.value=undefined
+      message.value='正在恢复参赛账号的 BSC 钱包。如未连接，请重新连接 TagAI。'
+    }
+  },
   {immediate:true})
 async function purchase() {
   if(!navigator.locks){message.value='请在支持钱包结账的浏览器打开。';return}
-  await navigator.locks.request('checkout:'+requested.value+':'+String(route.query.order),{ifAvailable:true},async lock=>{
+  await navigator.locks.request('checkout:56:'+requested.value,{ifAvailable:true},async lock=>{
     if(lock) await run(true)
     else message.value='本次购买正在另一个窗口处理。'
   })
@@ -140,15 +156,16 @@ async function purchase() {
 </script>
 <template>
   <main class="mx-auto max-w-md space-y-4 p-5">
-    <h1>AIPRO NFT</h1><p class="break-all">参赛钱包 {{ requested }}</p>
+    <h1 class="text-h3">确认购买 1 AIPRO NFT</h1><p class="break-all">参赛钱包 {{ requested }}</p>
     <template v-if="step && !done">
       <p>铸造 1 枚：{{ formatEther(step.price) }} AIPRO + {{ formatEther(step.fee) }} BNB，Gas 另计。</p>
-      <p v-if="step.action==='swap'">兑换支出 {{ formatEther(step.amount) }} BNB，最低获得 {{ formatEther(step.quote!.amountOut*9950n/10000n) }} AIPRO。铸造使用 100000 AIPRO，多余代币留在钱包。</p>
-      <button :disabled="busy" @click="purchase">{{ {swap:'支付 BNB/ AIPRO 购买',approve:'授权本次铸造额度',mint:'确认铸造 1 枚'}[step.action] }}</button>
+      <p v-if="step.action==='swap'">本次共支付 {{ formatEther(step.amount + step.fee) }} BNB（不含 Gas），其中兑换支出 {{ formatEther(step.amount) }} BNB，最低获得 {{ formatEther(step.quote!.amountOut*9950n/10000n) }} AIPRO。铸造使用 100000 AIPRO，多余代币留在钱包。</p>
+      <button class="rounded bg-gradient-primary px-5 py-3 font-semibold text-white" :disabled="busy" @click="purchase">{{ busy ? '处理中…' : '确认' }}</button>
     </template>
-    <button v-if="!done" :disabled="busy" @click="run(false)">获取最新报价</button>
-    <p role="status">{{ message }}</p>
-    <a v-if="!accounts.getAccountInfo || accounts.ethConnectAddress?.toLowerCase()!==requested" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
+    <button v-if="!done && !busy && !step && message" :disabled="busy" @click="run(false)">获取最新报价</button>
+    <p role="status">{{ message || (!step && !done ? '正在连接钱包并获取价格…' : '') }}</p>
+    <a v-if="!accounts.getAccountInfo || !privy.viemWalletClient || accounts.ethConnectAddress?.toLowerCase()!==requested || accounts.getAccountInfo?.walletType!==1" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
+    <a v-if="done" href="https://pokemon.tagai.fun/game">返回游戏</a>
     <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">出售 NFT？前往交易页</a>
   </main>
 </template>
