@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,shallowRef} from 'vue'
+import {computed,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {formatEther,isAddress,parseEther,zeroAddress,type Address} from 'viem'
 import {useAccountStore} from '@/stores/web3'
@@ -14,7 +14,7 @@ const nft='0xe86c2e52a5ebaf4afd18020834d5c771aff59cde'
 const accounts=useAccountStore(), chain=useChainStore(), route=useRoute()
 const requested=computed(()=>String(route.query.wallet ?? '').toLowerCase())
 const busy=ref(false), message=ref(''), done=ref(false)
-type Step={action:'swap'|'approve'|'mint',account:Address,amount:bigint,fee:bigint,price:bigint,quote?:CurveQuote}
+type Step={action:'swap'|'approve'|'mint',account:Address,amount:bigint,shortfall?:bigint,fee:bigint,price:bigint,quote?:CurveQuote}
 const step=shallowRef<Step>()
 function account():Address {
   const address=accounts.ethConnectAddress as Address
@@ -22,10 +22,11 @@ function account():Address {
     throw Error('请使用参赛的 TagAI 账号与钱包，并切换到 BSC。')
   return address
 }
+class AlreadyOwnsNft extends Error {}
 async function terms(owner:Address) {
   const client=getReadOnlyClient(56)
   const blockNumber=await client.getBlockNumber()
-  const [price,native,free,paid,balance,allowance,handle,supply,cap]=await client.multicall({blockNumber,allowFailure:false,contracts:[
+  const [price,native,free,paid,balance,allowance,handle,supply,cap,owned]=await client.multicall({blockNumber,allowFailure:false,contracts:[
     {address:nft,abi:indexBrokerNftAbi,functionName:'communityTokenPrice'},
     {address:nft,abi:indexBrokerNftAbi,functionName:'nativePrice'},
     {address:nft,abi:indexBrokerNftAbi,functionName:'remainingWhitelistMints',args:[owner]},
@@ -35,13 +36,46 @@ async function terms(owner:Address) {
     buyerHandleCall(owner),
     {address:nft,abi:indexBrokerNftAbi,functionName:'totalSupply'},
     {address:nft,abi:indexBrokerNftAbi,functionName:'maxSupply'},
+    {address:nft,abi:indexBrokerNftAbi,functionName:'balanceOf',args:[owner]},
   ]})
+  if(owned>0n) throw new AlreadyOwnsNft('已持有 AIPRO NFT，可以返回游戏参加官方练习赛。')
+  if(price!==parseEther('100000')) throw Error('铸造价已变，本次购买已停止。')
   if(!handle || supply>=cap || (!free && (!paid || !native))) throw Error('请确认已注册 Handle 且当前可铸造。')
   return {price,fee:free?0n:native,balance,allowance}
+}
+type Phase = 'swap'|'approve'|'mint'
+type Order = {swapped?:boolean, completed?:boolean, pending?:{phase:Phase,hash:`0x${string}`}}
+function orderKey(owner:Address) {
+  const order=String(route.query.order ?? '')
+  if(!/^[a-f0-9-]{36}$/i.test(order)) throw Error('请从游戏重新打开本次购买。')
+  return 'pokemon-nft:56:'+owner.toLowerCase()+':'+order
+}
+function readOrder(owner:Address):Order {
+  return JSON.parse(localStorage.getItem(orderKey(owner)) || '{}')
+}
+function save(owner:Address,order:Order) {
+  localStorage.setItem(orderKey(owner),JSON.stringify(order))
+}
+async function reconcile(owner:Address) {
+  const order=readOrder(owner)
+  if(order.pending){
+    const {phase,hash}=order.pending
+    message.value='等待链上确认：'+hash
+    const receipt=await getReadOnlyClient(56).waitForTransactionReceipt({hash})
+    delete order.pending
+    if(receipt.status==='success'){
+      if(phase==='swap')order.swapped=true
+      if(phase==='mint')order.completed=true
+    }
+    save(owner,order)
+    if(receipt.status!=='success')throw Error('交易未成功，请重新报价。')
+  }
+  return order
 }
 async function prepare():Promise<Step> {
   const owner=account(), t=await terms(owner)
   const base={account:owner,price:t.price,fee:t.fee}
+  if(readOrder(owner).swapped && t.balance<t.price)throw Error('本单已兑换，请核对钱包余额。')
   if(t.balance>=t.price) return {...base,action:t.allowance<t.price?'approve':'mint',amount:t.price}
   const missing=t.price-t.balance
   const sample=await quoteCurve(token,true,parseEther('0.0001'),15)
@@ -49,7 +83,7 @@ async function prepare():Promise<Step> {
   let input=missing*sample.amountIn*101n/(sample.amountOut*100n)+1n
   for(let i=0;i<3;i++){
     const q=await quoteCurve(token,true,input,15)
-    if(q.amountOut*9950n/10000n>=missing) return {...base,action:'swap',amount:input,quote:q}
+    if(q.amountOut*9950n/10000n>=missing) return {...base,action:'swap',amount:input,shortfall:missing,quote:q}
     input=input*missing*101n/(q.amountOut*100n)+1n
   }
   throw Error('暂时无法取得足额兑换报价。')
@@ -58,32 +92,50 @@ async function run(sign:boolean) {
   if(busy.value || done.value)return
   busy.value=true
   try {
+    const owner=account()
+    let order=await reconcile(owner)
+    if(order.completed){done.value=true;message.value='已铸造，请返回游戏验证持仓。';return}
     if(!sign){step.value=await prepare();message.value='';return}
-    const s=step.value
-    if(!s || account()!==s.account)throw Error('请刷新报价。')
-    const t=await terms(s.account)
-    if(account()!==s.account || t.price!==s.price || t.fee!==s.fee)throw Error('钱包或价格已变，请刷新报价。')
-    if(s.action==='swap' && s.quote){
-      if(t.balance>=t.price || s.quote.amountOut*9950n/10000n<t.price-t.balance)throw Error('余额已变，请刷新报价。')
-      await executeCurve(s.quote,zeroAddress,50)
-    } else {
-      if(t.balance<t.price || (t.allowance<t.price)!==(s.action==='approve'))throw Error('余额或授权已变，请刷新报价。')
-      const client=getReadOnlyClient(56),wallet=await getPreparedWalletClient(56)
-      const tx=s.action==='approve'
-        ? {address:token,abi:erc20NutboxAbi,functionName:'approve',args:[nft,t.price]}
-        : {address:nft,abi:indexBrokerNftAbi,functionName:'mint',args:[0n],value:t.fee}
-      const {request}=await client.simulateContract({...tx,account:s.account} as any)
-      if(account()!==s.account)throw Error('钱包已切换。')
-      const hash=await wallet.writeContract(request as any)
-      message.value='等待确认：'+hash
-      const receipt=await client.waitForTransactionReceipt({hash})
-      if(receipt.status!=='success')throw Error('交易未成功。')
-      if(s.action==='mint'){done.value=true;message.value='已铸造。请返回游戏验证持仓。';return}
+    const approvedFee=step.value?.fee
+    while(!done.value){
+      const s=step.value
+      if(!s || account()!==s.account)throw Error('请刷新报价。')
+      const t=await terms(s.account)
+      if(account()!==s.account || t.price!==s.price || t.fee!==approvedFee)throw Error('钱包或价格已变，请刷新报价。')
+      if(s.action==='swap' && s.quote){
+        if(order.swapped || t.price-t.balance!==s.shortfall || s.quote.amountOut*9950n/10000n<t.price-t.balance)throw Error('余额已变，请刷新报价。')
+        await executeCurve(s.quote,zeroAddress,50,undefined,hash=>save(owner,{...order,pending:{phase:'swap',hash}}))
+        await reconcile(owner)
+      } else {
+        if(t.balance<t.price || (t.allowance<t.price)!==(s.action==='approve'))throw Error('余额或授权已变，请刷新报价。')
+        const client=getReadOnlyClient(56),wallet=await getPreparedWalletClient(56)
+        const tx=s.action==='approve'
+          ? {address:token,abi:erc20NutboxAbi,functionName:'approve',args:[nft,t.price]}
+          : {address:nft,abi:indexBrokerNftAbi,functionName:'mint',args:[0n],value:t.fee}
+        const {request}=await client.simulateContract({...tx,account:s.account} as any)
+        if(account()!==s.account)throw Error('钱包已切换。')
+        const hash=await wallet.writeContract(request as any)
+        save(owner,{...order,pending:{phase:s.action==='approve'?'approve':'mint',hash}})
+        message.value='等待确认：'+hash
+        await reconcile(owner)
+        if(s.action==='mint'){done.value=true;message.value='已铸造。请返回游戏验证持仓。';return}
+      }
+      message.value='本步已确认，请在钱包中确认下一步。'
+      order=readOrder(owner)
+      step.value=await prepare()
     }
-    message.value='本步已确认。请核对下一步。'
-    step.value=await prepare()
-  } catch(e){step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
+  } catch(e){if(e instanceof AlreadyOwnsNft)done.value=true;step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
   finally{busy.value=false}
+}
+watch(()=>[accounts.ethConnectAddress,accounts.getAccountInfo?.twitterId,requested.value,chain.activeChainId],
+  ()=>{if(accounts.ethConnectAddress?.toLowerCase()===requested.value && accounts.getAccountInfo && chain.activeChainId===56) void run(false)},
+  {immediate:true})
+async function purchase() {
+  if(!navigator.locks){message.value='请在支持钱包结账的浏览器打开。';return}
+  await navigator.locks.request('checkout:'+requested.value+':'+String(route.query.order),{ifAvailable:true},async lock=>{
+    if(lock) await run(true)
+    else message.value='本次购买正在另一个窗口处理。'
+  })
 }
 </script>
 <template>
@@ -91,8 +143,8 @@ async function run(sign:boolean) {
     <h1>AIPRO NFT</h1><p class="break-all">参赛钱包 {{ requested }}</p>
     <template v-if="step && !done">
       <p>铸造 1 枚：{{ formatEther(step.price) }} AIPRO + {{ formatEther(step.fee) }} BNB，Gas 另计。</p>
-      <p v-if="step.action==='swap'">兑换支出 {{ formatEther(step.amount) }} BNB，最低获得 {{ formatEther(step.quote!.amountOut*9950n/10000n) }} AIPRO。取消后续步骤，已兑换的代币保留在钱包。</p>
-      <button :disabled="busy" @click="run(true)">{{ {swap:'确认兑换',approve:'授权本次铸造额度',mint:'确认铸造 1 枚'}[step.action] }}</button>
+      <p v-if="step.action==='swap'">兑换支出 {{ formatEther(step.amount) }} BNB，最低获得 {{ formatEther(step.quote!.amountOut*9950n/10000n) }} AIPRO。铸造使用 100000 AIPRO，多余代币留在钱包。</p>
+      <button :disabled="busy" @click="purchase">{{ {swap:'支付 BNB/ AIPRO 购买',approve:'授权本次铸造额度',mint:'确认铸造 1 枚'}[step.action] }}</button>
     </template>
     <button v-if="!done" :disabled="busy" @click="run(false)">获取最新报价</button>
     <p role="status">{{ message }}</p>
