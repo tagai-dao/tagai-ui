@@ -40,7 +40,7 @@ export async function quoteCurve(token:Address,isBuy:boolean,amountIn:bigint,ver
   if(amountOut<=0n) throw new Error('V13_INVALID_AMOUNT')
   return {token,version,buyer,isBuy,amountIn,amountOut,state,quotedAt:Date.now()}
 }
-export async function executeCurve(q:CurveQuote,subject:Address,slippage:number,dataSuffix?:`0x${string}`) {
+export async function executeCurve(q:CurveQuote,subject:Address,slippage:number,dataSuffix?:`0x${string}`,onSubmitted?:(hash:`0x${string}`)=>void) {
   const account=useAccountStore().ethConnectAddress as Address
   const check=()=> { if(useChainStore().activeChainId!==q.state.chainId || useAccountStore().ethConnectAddress?.toLowerCase()!==account.toLowerCase() || Date.now()-q.quotedAt>30000)throw new Error('V13_QUOTE_EXPIRED') }
   check()
@@ -56,6 +56,7 @@ export async function executeCurve(q:CurveQuote,subject:Address,slippage:number,
   const {request}=await client.simulateContract(params)
   check()
   const hash=await wallet.writeContract(request as any)
+  onSubmitted?.(hash)
   const receipt=await client.waitForTransactionReceipt({hash})
   if(receipt.status!=='success')throw new Error('V13_TRANSACTION_FAILED')
   return hash
