@@ -2,10 +2,12 @@
 import {computed,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {formatEther,isAddress,parseEther,zeroAddress,type Address} from 'viem'
-import {useAccountStore} from '@/stores/web3'
+import {useAccountStore,EthWalletState} from '@/stores/web3'
 import {usePrivyStore} from '@/stores/privy'
 import {useChainStore} from '@/stores/chain'
-import {getPreparedWalletClient,getReadOnlyClient} from '@/utils/wallets'
+import {useModalStore} from '@/stores/common'
+import {GlobalModalType} from '@/types'
+import {getWalletClient,getPreparedWalletClient,getReadOnlyClient} from '@/utils/wallets'
 import {indexBrokerNftAbi,erc20NutboxAbi} from '@/utils/nutboxNft'
 import {quoteCurve,executeCurve,type CurveQuote} from '@/utils/v13/lifecycle'
 import {buyerHandleCall} from '@/utils/v15/buyer'
@@ -15,12 +17,17 @@ const nft='0xe86c2e52a5ebaf4afd18020834d5c771aff59cde'
 const accounts=useAccountStore(), chain=useChainStore(), route=useRoute()
 const privy=usePrivyStore()
 const requested=computed(()=>String(route.query.wallet ?? '').toLowerCase())
+const modal=useModalStore()
+const external=computed(()=>accounts.getAccountInfo?.walletType===0)
+const matches=computed(()=>!!requested.value && accounts.getAccountInfo?.ethAddr?.toLowerCase()===requested.value)
+const connected=computed(()=>matches.value && accounts.ethConnectAddress?.toLowerCase()===requested.value &&
+  (external.value ? accounts.ethConnectState===EthWalletState.Connected : accounts.getAccountInfo?.walletType===1 && !!privy.viemWalletClient))
 const busy=ref(false), message=ref(''), done=ref(false)
 type Step={action:'swap'|'approve'|'mint',account:Address,amount:bigint,shortfall?:bigint,fee:bigint,price:bigint,quote?:CurveQuote}
 const step=shallowRef<Step>()
 function account():Address {
   const address=accounts.ethConnectAddress as Address
-  if(chain.activeChainId!==56 || accounts.getAccountInfo?.walletType!==1 || !privy.viemWalletClient || !isAddress(address || '') || address.toLowerCase()!==requested.value)
+  if(chain.activeChainId!==56 || !connected.value || !isAddress(address || '') || address.toLowerCase()!==requested.value)
     throw Error('请使用参赛的 TagAI 账号与钱包，并切换到 BSC。')
   return address
 }
@@ -95,11 +102,11 @@ async function run(sign:boolean) {
   busy.value=true
   try {
     const owner=account()
-    const signer=privy.viemWalletClient
-    if(!signer) throw Error('正在恢复 TagAI 的 Privy 钱包。钱包就绪后会自动报价。')
+    const signer=getWalletClient()
+    if(!signer) throw Error('请连接参赛账号绑定的钱包。')
     const addresses=await signer.getAddresses()
-    if(!addresses.some(address=>address.toLowerCase()===owner.toLowerCase()) || account()!==owner)
-      throw Error('当前 Privy 钱包与参赛账号不匹配，请重新连接 TagAI。')
+    if(addresses[0]?.toLowerCase()!==owner.toLowerCase() || account()!==owner)
+      throw Error('当前签名钱包与参赛账号不匹配，请重新连接 TagAI。')
     let order=await reconcile(owner)
     if(order.completed){done.value=true;message.value='已铸造，请返回游戏验证持仓。';return}
     if(!sign){step.value=await prepare();message.value='';return}
@@ -136,13 +143,13 @@ async function run(sign:boolean) {
   } catch(e){if(e instanceof AlreadyOwnsNft)done.value=true;step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
   finally{busy.value=false}
 }
-watch(()=>[accounts.ethConnectAddress,accounts.getAccountInfo?.twitterId, accounts.getAccountInfo?.walletType, privy.viemWalletClient, requested.value,chain.activeChainId],
+watch(()=>[connected.value, requested.value, chain.activeChainId, accounts.ethWalletType, privy.viemWalletClient],
   ()=>{
-    if(accounts.ethConnectAddress?.toLowerCase()===requested.value && accounts.getAccountInfo?.walletType===1 && privy.viemWalletClient && chain.activeChainId===56) {
+    if(connected.value && chain.activeChainId===56) {
       void run(false)
     } else {
       step.value=undefined
-      message.value='正在恢复参赛账号的 BSC 钱包。如未连接，请重新连接 TagAI。'
+      message.value=external.value && matches.value ? '请连接上方参赛地址对应的外部钱包，并选择 BSC。' : '正在恢复参赛账号的钱包，请确认已登录同一 TagAI 账号。'
     }
   },
   {immediate:true})
@@ -164,7 +171,8 @@ async function purchase() {
     </template>
     <button v-if="!done && !busy && !step && message" :disabled="busy" @click="run(false)">获取最新报价</button>
     <p role="status">{{ message || (!step && !done ? '正在连接钱包并获取价格…' : '') }}</p>
-    <a v-if="!accounts.getAccountInfo || !privy.viemWalletClient || accounts.ethConnectAddress?.toLowerCase()!==requested || accounts.getAccountInfo?.walletType!==1" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
+    <button v-if="external && matches && !busy && !done" @click="modal.setModalVisible(true, GlobalModalType.ChoseWallet)">{{ connected ? '切换钱包' : '连接已绑定的外部钱包' }}</button>
+    <a v-if="!matches" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
     <a v-if="done" href="https://pokemon.tagai.fun/game">返回游戏</a>
     <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">出售 NFT？前往交易页</a>
   </main>
