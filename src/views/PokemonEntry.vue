@@ -18,6 +18,7 @@ const flow = computed(() => typeof route.query.state === 'string' && uuid.test(r
 const account = computed(() => accounts.getAccountInfo)
 const busy = ref(false)
 const status = ref('')
+let retryWhenReady = false
 let automaticFlow = ''
 let retriedAfterBinding = false
 
@@ -57,6 +58,7 @@ async function enterGame() {
     const reply = await res.json()
     if (!accounts.isSessionCurrent(session)) { status.value='账号已切换，请重新验证。'; return }
     if (res.ok && typeof reply.code === 'string' && uuid.test(reply.code)) {
+      status.value = '正在返回游戏…'
       location.replace(gameOrigin + '/#code=' + reply.code)
     } else if (reply.error === 'wallet_pending') {
       // Only request a new binding when no TagAI wallet has been registered.
@@ -81,6 +83,10 @@ async function enterGame() {
     status.value = '连接游戏服务器失败，请稍后重试。'
   } finally {
     busy.value = false
+    if (retryWhenReady) {
+      retryWhenReady = false
+      if (status.value !== '正在返回游戏…') void enterGame()
+    }
   }
 }
 
@@ -95,7 +101,8 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
       if (!identity || !token || failed) openLogin()
       else void enterGame()
     } else if (identity && token && !binding && (previous?.[2] || previous?.[3] !== identity || previous?.[4] !== token)) {
-      void enterGame()
+      if (busy.value) retryWhenReady = true
+      else void enterGame()
     }
   }, { immediate: true, flush: 'post' })
 </script>
