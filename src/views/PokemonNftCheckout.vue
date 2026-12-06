@@ -1,0 +1,101 @@
+<script setup lang="ts">
+import {computed,ref,shallowRef} from 'vue'
+import {useRoute} from 'vue-router'
+import {formatEther,isAddress,parseEther,zeroAddress,type Address} from 'viem'
+import {useAccountStore} from '@/stores/web3'
+import {useChainStore} from '@/stores/chain'
+import {getPreparedWalletClient,getReadOnlyClient} from '@/utils/wallets'
+import {indexBrokerNftAbi,erc20NutboxAbi} from '@/utils/nutboxNft'
+import {quoteCurve,executeCurve,type CurveQuote} from '@/utils/v13/lifecycle'
+import {buyerHandleCall} from '@/utils/v15/buyer'
+
+const token='0xfa81c13f979f0dff4a40b68c4aba147fa0723333'
+const nft='0xe86c2e52a5ebaf4afd18020834d5c771aff59cde'
+const accounts=useAccountStore(), chain=useChainStore(), route=useRoute()
+const requested=computed(()=>String(route.query.wallet ?? '').toLowerCase())
+const busy=ref(false), message=ref(''), done=ref(false)
+type Step={action:'swap'|'approve'|'mint',account:Address,amount:bigint,fee:bigint,price:bigint,quote?:CurveQuote}
+const step=shallowRef<Step>()
+function account():Address {
+  const address=accounts.ethConnectAddress as Address
+  if(chain.activeChainId!==56 || !accounts.getAccountInfo || !isAddress(address || '') || address.toLowerCase()!==requested.value)
+    throw Error('请使用参赛的 TagAI 账号与钱包，并切换到 BSC。')
+  return address
+}
+async function terms(owner:Address) {
+  const client=getReadOnlyClient(56)
+  const blockNumber=await client.getBlockNumber()
+  const [price,native,free,paid,balance,allowance,handle,supply,cap]=await client.multicall({blockNumber,allowFailure:false,contracts:[
+    {address:nft,abi:indexBrokerNftAbi,functionName:'communityTokenPrice'},
+    {address:nft,abi:indexBrokerNftAbi,functionName:'nativePrice'},
+    {address:nft,abi:indexBrokerNftAbi,functionName:'remainingWhitelistMints',args:[owner]},
+    {address:nft,abi:indexBrokerNftAbi,functionName:'remainingPaidMints'},
+    {address:token,abi:erc20NutboxAbi,functionName:'balanceOf',args:[owner]},
+    {address:token,abi:erc20NutboxAbi,functionName:'allowance',args:[owner,nft]},
+    buyerHandleCall(owner),
+    {address:nft,abi:indexBrokerNftAbi,functionName:'totalSupply'},
+    {address:nft,abi:indexBrokerNftAbi,functionName:'maxSupply'},
+  ]})
+  if(!handle || supply>=cap || (!free && (!paid || !native))) throw Error('请确认已注册 Handle 且当前可铸造。')
+  return {price,fee:free?0n:native,balance,allowance}
+}
+async function prepare():Promise<Step> {
+  const owner=account(), t=await terms(owner)
+  const base={account:owner,price:t.price,fee:t.fee}
+  if(t.balance>=t.price) return {...base,action:t.allowance<t.price?'approve':'mint',amount:t.price}
+  const missing=t.price-t.balance
+  const sample=await quoteCurve(token,true,parseEther('0.0001'),15)
+  // Size a fixed input, then verify the executable lower bound covers the shortfall.
+  let input=missing*sample.amountIn*101n/(sample.amountOut*100n)+1n
+  for(let i=0;i<3;i++){
+    const q=await quoteCurve(token,true,input,15)
+    if(q.amountOut*9950n/10000n>=missing) return {...base,action:'swap',amount:input,quote:q}
+    input=input*missing*101n/(q.amountOut*100n)+1n
+  }
+  throw Error('暂时无法取得足额兑换报价。')
+}
+async function run(sign:boolean) {
+  if(busy.value || done.value)return
+  busy.value=true
+  try {
+    if(!sign){step.value=await prepare();message.value='';return}
+    const s=step.value
+    if(!s || account()!==s.account)throw Error('请刷新报价。')
+    const t=await terms(s.account)
+    if(account()!==s.account || t.price!==s.price || t.fee!==s.fee)throw Error('钱包或价格已变，请刷新报价。')
+    if(s.action==='swap' && s.quote){
+      if(t.balance>=t.price || s.quote.amountOut*9950n/10000n<t.price-t.balance)throw Error('余额已变，请刷新报价。')
+      await executeCurve(s.quote,zeroAddress,50)
+    } else {
+      if(t.balance<t.price || (t.allowance<t.price)!==(s.action==='approve'))throw Error('余额或授权已变，请刷新报价。')
+      const client=getReadOnlyClient(56),wallet=await getPreparedWalletClient(56)
+      const tx=s.action==='approve'
+        ? {address:token,abi:erc20NutboxAbi,functionName:'approve',args:[nft,t.price]}
+        : {address:nft,abi:indexBrokerNftAbi,functionName:'mint',args:[0n],value:t.fee}
+      const {request}=await client.simulateContract({...tx,account:s.account} as any)
+      if(account()!==s.account)throw Error('钱包已切换。')
+      const hash=await wallet.writeContract(request as any)
+      message.value='等待确认：'+hash
+      const receipt=await client.waitForTransactionReceipt({hash})
+      if(receipt.status!=='success')throw Error('交易未成功。')
+      if(s.action==='mint'){done.value=true;message.value='已铸造。请返回游戏验证持仓。';return}
+    }
+    message.value='本步已确认。请核对下一步。'
+    step.value=await prepare()
+  } catch(e){step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
+  finally{busy.value=false}
+}
+</script>
+<template>
+  <main class="mx-auto max-w-md space-y-4 p-5">
+    <h1>AIPRO NFT</h1><p class="break-all">参赛钱包 {{ requested }}</p>
+    <template v-if="step && !done">
+      <p>铸造 1 枚：{{ formatEther(step.price) }} AIPRO + {{ formatEther(step.fee) }} BNB，Gas 另计。</p>
+      <p v-if="step.action==='swap'">兑换支出 {{ formatEther(step.amount) }} BNB，最低获得 {{ formatEther(step.quote!.amountOut*9950n/10000n) }} AIPRO。取消后续步骤，已兑换的代币保留在钱包。</p>
+      <button :disabled="busy" @click="run(true)">{{ {swap:'确认兑换',approve:'授权本次铸造额度',mint:'确认铸造 1 枚'}[step.action] }}</button>
+    </template>
+    <button v-if="!done" :disabled="busy" @click="run(false)">获取最新报价</button>
+    <p role="status">{{ message }}</p>
+    <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">出售 NFT？前往交易页</a>
+  </main>
+</template>
