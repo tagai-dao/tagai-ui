@@ -148,6 +148,7 @@ async function purchase() {
     </template>
     <button v-if="!done" :disabled="busy" @click="run(false)">获取最新报价</button>
     <p role="status">{{ message }}</p>
+    <a v-if="!accounts.getAccountInfo || accounts.ethConnectAddress?.toLowerCase()!==requested" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
     <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">出售 NFT？前往交易页</a>
   </main>
 </template>

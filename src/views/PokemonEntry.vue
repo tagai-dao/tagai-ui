@@ -28,25 +28,34 @@ function openLogin() {
 
 async function enterGame() {
   const player = account.value
-  if (!player?.twitterId || !player.accessToken || !flow.value || busy.value) return
+  if (!flow.value || busy.value) return
+  if (!player?.twitterId || !player.accessToken) {
+    status.value = 'TagAI 登录信息尚未就绪，请完成登录。'
+    openLogin()
+    return
+  }
   const session = accounts.sessionVersion
   busy.value = true
   status.value = '正在核对 TagAI 账户…'
   try {
-    const privyAccessToken = await getAccessToken()
-    if (!accounts.isSessionCurrent(session)) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const privyAccessToken = await Promise.race([
+      getAccessToken(),
+      new Promise<never>((_,reject) => { timer=setTimeout(() => reject(new Error('登录验证超时，请重试。')),15000) }),
+    ]).finally(() => clearTimeout(timer))
+    if (!accounts.isSessionCurrent(session)) { status.value='账号已切换，请重新验证。'; return }
     if (!privyAccessToken) {
       status.value = '请重新使用 X 或邮箱登录。'
       openLogin()
       return
     }
     const res = await fetch(gameOrigin + '/auth/authorize', {
-      method: 'POST',
+      method: 'POST', signal:AbortSignal.timeout(20000),
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({flow: flow.value, twitterId: player.twitterId, accessToken: player.accessToken, privyAccessToken}),
+      body: JSON.stringify({flow: flow.value, twitterId: String(player.twitterId), accessToken: player.accessToken, privyAccessToken}),
     })
     const reply = await res.json()
-    if (!accounts.isSessionCurrent(session)) return
+    if (!accounts.isSessionCurrent(session)) { status.value='账号已切换，请重新验证。'; return }
     if (res.ok && typeof reply.code === 'string' && uuid.test(reply.code)) {
       location.replace(gameOrigin + '/#code=' + reply.code)
     } else if (reply.error === 'wallet_pending') {
@@ -75,17 +84,17 @@ async function enterGame() {
   }
 }
 
-watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.twitterId] as const,
-  ([id, ready, binding, identity], previous) => {
+watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.twitterId, account.value?.accessToken] as const,
+  ([id, ready, binding, identity, token], previous) => {
     if (!id || !ready) return
     if (automaticFlow !== id) {
       automaticFlow = id
       const failed = sessionStorage.getItem('pokemon-login-failed') === '1'
       sessionStorage.removeItem('pokemon-login-failed')
       if (failed) status.value = 'X 授权未完成，请重试或使用邮箱验证码。'
-      if (!identity || failed) openLogin()
+      if (!identity || !token || failed) openLogin()
       else void enterGame()
-    } else if (identity && (previous?.[2] || !previous?.[3])) {
+    } else if (identity && token && !binding && (previous?.[2] || previous?.[3] !== identity || previous?.[4] !== token)) {
       void enterGame()
     }
   }, { immediate: true, flush: 'post' })
@@ -97,7 +106,7 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
     <p>使用 X 或邮箱登录 TagAI 后进入游戏。</p>
     <a v-if="!flow" :href="gameOrigin" class="underline">返回游戏入口</a>
     <template v-else>
-      <button v-if="account" type="button" class="rounded bg-gradient-primary px-5 py-3 font-semibold text-white disabled:opacity-60"
+      <button v-if="account?.twitterId && account.accessToken" type="button" class="rounded bg-gradient-primary px-5 py-3 font-semibold text-white disabled:opacity-60"
         :disabled="busy" @click="enterGame">
         {{ busy ? '正在验证登录…' : '继续进入游戏' }}
       </button>
