@@ -49,7 +49,10 @@ async function terms(owner:Address) {
   ]})
   if(owned>0n) throw new AlreadyOwnsNft('已持有 AIPRO NFT，可以返回游戏参加官方练习赛。')
   if(price!==parseEther('100000')) throw Error('铸造价已变，本次购买已停止。')
-  if(!handle || supply>=cap || (!free && (!paid || !native))) throw Error('请确认已注册 Handle 且当前可铸造。')
+  if(supply>=cap) throw Error('AIPRO NFT 已全部铸造。可前往交易页查看在售 NFT。')
+  if(!free && !native) throw Error('当前仅开放白名单铸造，此参赛钱包没有白名单名额。')
+  if(!free && !paid) throw Error('付费铸造名额已用完，此参赛钱包没有白名单名额。')
+  if(!handle) throw Error('此参赛钱包没有 Binance Agent ID（Handle），合约要求铸造地址持有该身份。充值 BNB 无法解除此限制。可前往交易页查看在售 NFT。')
   return {price,fee:free?0n:native,balance,allowance}
 }
 type Phase = 'swap'|'approve'|'mint'
@@ -174,6 +177,6 @@ async function purchase() {
     <button v-if="external && matches && !busy && !done" @click="modal.setModalVisible(true, GlobalModalType.ChoseWallet)">{{ connected ? '切换钱包' : '连接已绑定的外部钱包' }}</button>
     <a v-if="!matches" href="https://pokemon.tagai.fun/checkout?reconnect=1">参赛钱包尚未连接？重新连接 TagAI</a>
     <a v-if="done" href="https://pokemon.tagai.fun/game">返回游戏</a>
-    <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">出售 NFT？前往交易页</a>
+    <a href="/bsc/tag-detail/AIPRO?tab=play&play=nft">查看或出售 AIPRO NFT：前往交易页</a>
   </main>
 </template>
