@@ -99,7 +99,7 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
       sessionStorage.removeItem('pokemon-login-failed')
       if (failed) status.value = 'X 授权未完成，请重试或使用邮箱验证码。'
       if (!identity || !token || failed) openLogin()
-      else void enterGame()
+      else status.value = '请选择继续使用当前账号，或重新登录以切换账号。'
     } else if (identity && token && !binding && (previous?.[2] || previous?.[3] !== identity || previous?.[4] !== token)) {
       if (busy.value) retryWhenReady = true
       else void enterGame()
@@ -110,12 +110,12 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
 <template>
   <section class="mx-auto flex h-full max-w-lg flex-col items-start justify-center gap-4 overflow-auto p-6">
     <h1 class="text-h3">Pokémon FireRed AIPRO</h1>
-    <p>使用 X 或邮箱登录 TagAI 后进入游戏。</p>
+    <p>使用 X 或邮箱登录。首次使用 TagAI 将创建账号并准备 Privy 钱包。</p>
     <a v-if="!flow" :href="gameOrigin" class="underline">返回游戏入口</a>
     <template v-else>
       <button v-if="account?.twitterId && account.accessToken" type="button" class="rounded bg-gradient-primary px-5 py-3 font-semibold text-white disabled:opacity-60"
         :disabled="busy" @click="enterGame">
-        {{ busy ? '正在验证登录…' : '继续进入游戏' }}
+        {{ busy ? '正在验证登录…' : '继续使用 ' + (account?.twitterUsername || account?.twitterId || '当前账号') }}
       </button>
       <button v-else type="button" class="rounded bg-gradient-primary px-5 py-3 font-semibold text-white disabled:opacity-60" @click="openLogin">
         使用 X 或邮箱登录

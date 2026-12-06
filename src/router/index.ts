@@ -48,6 +48,11 @@ const router = createRouter({
       meta: { tabBar: true, topBar: true, keepAlive: true, mainMenu: 'coin' }
     },
     {
+      path: '/:chain(bsc)/pokemon/wallet',
+      component: () => import('@/views/PokemonWallet.vue'),
+      meta: { tabBar: false, topBar: false },
+    },
+    {
       path: '/:chain(bsc)/pokemon/nft-checkout',
       component: () => import('@/views/PokemonNftCheckout.vue'),
       meta: { tabBar: false, topBar: false },
