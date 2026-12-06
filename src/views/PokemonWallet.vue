@@ -9,9 +9,16 @@ import { GlobalModalType } from '@/types'
 import { getReadOnlyClient, getPreparedWalletClient } from '@/utils/wallets'
 
 const route = useRoute(), accounts = useAccountStore(), chain = useChainStore(), modal = useModalStore()
+const gameAddress = ref('')
+async function checkSession() {
+  const res = await fetch('https://pokemon.tagai.fun/api/wallet-session', {credentials:'include',cache:'no-store'})
+  const session = res.ok ? await res.json() : {}
+  gameAddress.value = String(session.wallet || '').toLowerCase()
+  if (!gameAddress.value) throw Error('游戏登录已过期，请返回游戏重新登录。')
+}
 const owner = computed(() => {
   const address = accounts.getAccountInfo?.ethAddr
-  return address && isAddress(address) && address.toLowerCase() === String(route.query.wallet).toLowerCase() && chain.activeChainId === 56 ? address as Address : undefined
+  return address && isAddress(address) && address.toLowerCase() === gameAddress.value && address.toLowerCase() === String(route.query.wallet).toLowerCase() && chain.activeChainId === 56 ? address as Address : undefined
 })
 const balance = ref<bigint>(), mode = ref(''), destination = ref(''), amount = ref('')
 const message = ref(''), busy = ref(false), hash = ref<Hash>()
@@ -35,6 +42,7 @@ watch(owner, () => {
   void refresh()
 }, { immediate: true })
 watch([destination, amount], () => { quote.value = undefined })
+void checkSession().catch(e => { message.value = e.message })
 async function deposit() {
   if (!owner.value) return
   try { await navigator.clipboard.writeText(owner.value); message.value = '收款地址已复制。' }
@@ -62,6 +70,8 @@ async function withdraw() {
   if (!q || busy.value || hash.value) return
   busy.value = true
   try {
+    await checkSession()
+    if (owner.value !== q.from) throw Error('游戏账号已切换，请重新打开钱包。')
     const signer = await getPreparedWalletClient(56)
     const [active] = await signer.getAddresses()
     if (active?.toLowerCase() !== q.from.toLowerCase() || owner.value !== q.from || quote.value !== q)
