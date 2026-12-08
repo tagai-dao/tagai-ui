@@ -121,6 +121,7 @@ export default defineConfig( (): any => {
       extensions: ['.js', '.jsx', '.ts', '.tsx', '.json', '.vue', '.mjs']
     },
     build: {
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html")}},
       target: "es2022",
       commonjsOptions: {
         transformMixedEsModules: true,
@@ -141,6 +142,7 @@ export default defineConfig( (): any => {
       },
     },
     esbuild: {
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html")}},
       target: "es2022"
     },
     optimizeDeps:{
