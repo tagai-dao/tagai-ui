@@ -22,6 +22,8 @@ const abi = parseAbi([
   'function keepNFT(uint256 listingId)',
   'event AcquisitionRequested(uint256 indexed requestId,address indexed purchaser,uint256 acquisitionFee,uint256 totalWeight)'
 ])
+const multicallAddress = '0xca11bde05977b3631167028862be2a173976ca11' as const
+const balanceAbi = parseAbi(['function getEthBalance(address) view returns (uint256)'])
 const nft = parseAbi(['function ownerOf(uint256) view returns (address)','function tokenURI(uint256) view returns (string)'])
 const rpc = getReadOnlyClient(56), accounts = useAccountStore(), chain = useChainStore()
 const expected = String(useRoute().query.wallet || '').toLowerCase()
@@ -42,11 +44,12 @@ async function identify() {
 }
 async function refresh() {
   await identify()
-  const [q,w,b]=await Promise.all([
-    rpc.readContract({address:core,abi,functionName:'quoteAcquisitionPrice'}),
-    rpc.readContract({address:core,abi,functionName:'weightedBackingTotal'}),
-    rpc.getBalance({address:expected as Address})
-  ])
+  const blockNumber = await rpc.getBlockNumber()
+  const [q,w,b] = await rpc.multicall({multicallAddress, blockNumber, allowFailure:false, contracts:[
+    {address:core,abi,functionName:'quoteAcquisitionPrice'},
+    {address:core,abi,functionName:'weightedBackingTotal'},
+    {address:multicallAddress,abi:balanceAbi,functionName:'getEthBalance',args:[expected as Address]}
+  ]})
   balance.value=b; quote.value=q; minimum.value=w
 }
 async function send(data:Hash,value:bigint) {
@@ -91,15 +94,16 @@ async function settle(o:Order, processQueue=false) {
   }
   if(request===undefined) throw Error('未找到该钱包的抽取请求，请核对交易。')
   for(let attempt=0;mounted && attempt<90;attempt++) {
-    const [buyer,,,listing,status]=await rpc.readContract({address:core,abi,functionName:'acquisitions',args:[request]})
+    const blockNumber = await rpc.getBlockNumber({cacheTime:0})
+    const [buyer,,,listing,status]=await rpc.readContract({blockNumber,address:core,abi,functionName:'acquisitions',args:[request]})
     if(buyer.toLowerCase()!==expected) throw Error('请求与钱包不匹配。')
     if(status===3 || status===4){done.value=true;message.value='请求已结束，请到 BegBet Portfolio 核对退款。';return}
     if(status!==2 || listing===0n){
       if(status===5 || status===6){
-        const [meta,head]=await Promise.all([
-          rpc.readContract({address:core,abi,functionName:'acquisitionMeta',args:[request]}),
-          rpc.readContract({address:core,abi,functionName:'nextSequenceToProcess'})
-        ])
+        const [meta,head]=await rpc.multicall({multicallAddress,blockNumber,allowFailure:false,contracts:[
+          {address:core,abi,functionName:'acquisitionMeta',args:[request]},
+          {address:core,abi,functionName:'nextSequenceToProcess'}
+        ]})
         if(meta[0]===head && (attempt>=12 || processQueue)){
           if(!processQueue){processAvailable.value=true;message.value='随机数已就绪，等待自动分配。也可签名处理队列，只支付网络费。';return}
           processQueue=false;processAvailable.value=false
@@ -110,7 +114,7 @@ async function settle(o:Order, processQueue=false) {
       message.value='抽取中 · 等待 Chainlink 随机数与链上分配'
       await new Promise(r=>setTimeout(r,2500));continue
     }
-    const [collection,,purchaser,id]=await rpc.readContract({address:core,abi,functionName:'listings',args:[listing]})
+    const [collection,,purchaser,id]=await rpc.readContract({blockNumber,address:core,abi,functionName:'listings',args:[listing]})
     await describe(collection,id)
     const holder=async()=>(await rpc.readContract({address:collection,abi:nft,functionName:'ownerOf',args:[id]})).toLowerCase()
     if(await holder()!==expected){
