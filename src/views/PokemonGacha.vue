@@ -1,0 +1,177 @@
+<script setup lang="ts">
+import {computed, onMounted, onUnmounted, ref} from 'vue'
+import {useRoute} from 'vue-router'
+import {decodeEventLog, encodeFunctionData, formatEther, isAddress, parseAbi, type Address, type Hash} from 'viem'
+import {getPreparedWalletClient, getReadOnlyClient} from '@/utils/wallets'
+import {useModalStore} from '@/stores/common'
+import {GlobalModalType} from '@/types'
+import {useAccountStore} from '@/stores/web3'
+import {useChainStore} from '@/stores/chain'
+
+const core:Address = '0x7C9028e6BC41b21343c6CBFE41b59a6eA833aa30'
+const renaiss = '0xf8646a3ca093e97bb404c3b25e675c0394dd5b30'
+const abi = parseAbi([
+  'function quoteAcquisitionPrice() view returns (uint256,uint256,uint256)',
+  'function processAcquisitions(uint256 maxCount) returns (uint256)',
+  'function nextSequenceToProcess() view returns (uint64)',
+  'function acquisitionMeta(uint256) view returns (uint64,uint64,uint64,uint16,uint16,uint256)',
+  'function weightedBackingTotal() view returns (uint256)',
+  'function acquire(uint256 maxAcquisitionFee,uint256 minWeightedValue) payable returns (uint256)',
+  'function acquisitions(uint256) view returns (address,uint256,uint256,uint256,uint8)',
+  'function listings(uint256) view returns (address,address,address,uint256,uint256,uint256,uint256,uint256,uint256,uint64,uint8)',
+  'function keepNFT(uint256 listingId)',
+  'event AcquisitionRequested(uint256 indexed requestId,address indexed purchaser,uint256 acquisitionFee,uint256 totalWeight)'
+])
+const multicallAddress = '0xca11bde05977b3631167028862be2a173976ca11' as const
+const balanceAbi = parseAbi(['function getEthBalance(address) view returns (uint256)'])
+const nft = parseAbi(['function ownerOf(uint256) view returns (address)','function tokenURI(uint256) view returns (string)'])
+const rpc = getReadOnlyClient(56), accounts = useAccountStore(), chain = useChainStore()
+const expected = String(useRoute().query.wallet || '').toLowerCase()
+const session = ref(''), balance = ref<bigint>(), quote = ref<readonly [bigint,bigint,bigint]>(), minimum = ref(0n)
+const owner = computed(() => isAddress(expected) && session.value === expected && accounts.getAccountInfo?.ethAddr?.toLowerCase() === expected && chain.activeChainId === 56 ? expected as Address : undefined)
+const modal = useModalStore()
+const key = 'pokemon:begbet:56:'+core+':'+expected
+type Order = {draw:Hash, keep?:Hash}
+const order = ref<Order>(), busy = ref(false), message = ref('正在读取钱包与报价…'), done = ref(false)
+const card = ref<{collection:Address, id:string, name:string, grade:string, image:string}>()
+let mounted = true
+onUnmounted(()=>{mounted=false})
+function save(value:Order) { order.value=value; localStorage.setItem(key,JSON.stringify(value)) }
+async function identify() {
+  const r=await fetch('https://pokemon.tagai.fun/api/wallet-session',{credentials:'include',cache:'no-store'})
+  session.value=r.ok ? String((await r.json()).wallet).toLowerCase() : ''
+  if (!isAddress(expected) || session.value!==expected) throw Error('请返回游戏，以同一个 TagAI 账号重新进入商铺。')
+}
+async function refresh() {
+  await identify()
+  const blockNumber = await rpc.getBlockNumber()
+  const [q,w,b] = await rpc.multicall({multicallAddress, blockNumber, allowFailure:false, contracts:[
+    {address:core,abi,functionName:'quoteAcquisitionPrice'},
+    {address:core,abi,functionName:'weightedBackingTotal'},
+    {address:multicallAddress,abi:balanceAbi,functionName:'getEthBalance',args:[expected as Address]}
+  ]})
+  balance.value=b; quote.value=q; minimum.value=w
+}
+async function send(data:Hash,value:bigint) {
+  await identify()
+  const address=owner.value
+  if (!address || !mounted) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
+  const signer=await getPreparedWalletClient(56)
+  const [active]=await signer.getAddresses()
+  const tx={account:address,to:core,data,value}
+  const [gas,price,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getGasPrice(),rpc.getBalance({address})])
+  if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
+  if(active?.toLowerCase()!==expected || owner.value!==address || await signer.getChainId()!==56 || !mounted) throw Error('钱包或网络已切换，请重新核对。')
+  return signer.sendTransaction({...tx,chain:signer.chain})
+}
+async function describe(collection:Address,id:bigint) {
+  const isCard=collection.toLowerCase()===renaiss
+  const details={collection,id:id.toString(),name:isCard?'Renaiss 收藏卡':'bStocks 代币包',grade:'',image:''}
+  card.value=details
+  try {
+    let meta
+    if(isCard) {
+      const response=await fetch('https://pokemon.tagai.fun/api/gacha/card?id=0x'+id.toString(16),{signal:AbortSignal.timeout(6000)})
+      if(response.ok) meta=await response.json()
+    } else {
+      const uri=await rpc.readContract({address:collection,abi:nft,functionName:'tokenURI',args:[id]})
+      if(uri.startsWith('data:application/json;base64,')) meta=JSON.parse(atob(uri.split(',')[1]!))
+    }
+    if(meta) card.value={...details,name:String(meta.name||details.name),grade:String(meta.grade||''),image:/^https:\/\//.test(meta.image)?meta.image:''}
+  } catch { /* Collection and token ID remain available from the contract. */ }
+}
+const processAvailable = ref(false)
+async function settle(o:Order, processQueue=false) {
+  message.value='等待抽取交易确认…'
+  const receipt=await rpc.waitForTransactionReceipt({hash:o.draw})
+  if(receipt.status!=='success') {localStorage.removeItem(key);order.value=undefined;throw Error('抽取交易未成功，可重新获取报价。')}
+  let request:bigint|undefined
+  for(const log of receipt.logs.filter(l=>l.address.toLowerCase()===core.toLowerCase())) {
+    try {
+      const event=decodeEventLog({abi,eventName:'AcquisitionRequested',data:log.data,topics:log.topics})
+      if(event.args.purchaser.toLowerCase()===expected) request=event.args.requestId
+    } catch { /* Other protocol events may share this receipt. */ }
+  }
+  if(request===undefined) throw Error('未找到该钱包的抽取请求，请核对交易。')
+  for(let attempt=0;mounted && attempt<90;attempt++) {
+    const blockNumber = await rpc.getBlockNumber({cacheTime:0})
+    const [buyer,,,listing,status]=await rpc.readContract({blockNumber,address:core,abi,functionName:'acquisitions',args:[request]})
+    if(buyer.toLowerCase()!==expected) throw Error('请求与钱包不匹配。')
+    if(status===3 || status===4){done.value=true;message.value='请求已结束，请到 BegBet Portfolio 核对退款。';return}
+    if(status!==2 || listing===0n){
+      if(status===5 || status===6){
+        const [meta,head]=await rpc.multicall({multicallAddress,blockNumber,allowFailure:false,contracts:[
+          {address:core,abi,functionName:'acquisitionMeta',args:[request]},
+          {address:core,abi,functionName:'nextSequenceToProcess'}
+        ]})
+        if(meta[0]===head && (attempt>=12 || processQueue)){
+          if(!processQueue){processAvailable.value=true;message.value='随机数已就绪，等待自动分配。也可签名处理队列，只支付网络费。';return}
+          processQueue=false;processAvailable.value=false
+          const hash=await send(encodeFunctionData({abi,functionName:'processAcquisitions',args:[1n]}),0n)
+          await rpc.waitForTransactionReceipt({hash})
+        }
+      }
+      message.value='抽取中 · 等待 Chainlink 随机数与链上分配'
+      await new Promise(r=>setTimeout(r,2500));continue
+    }
+    const [collection,,purchaser,id]=await rpc.readContract({blockNumber,address:core,abi,functionName:'listings',args:[listing]})
+    await describe(collection,id)
+    const holder=async()=>(await rpc.readContract({address:collection,abi:nft,functionName:'ownerOf',args:[id]})).toLowerCase()
+    if(await holder()!==expected){
+      if(purchaser.toLowerCase()!==expected) throw Error('请在 BegBet 核对该资产的结算状态。')
+      if(!o.keep){
+        message.value='已抽中！请在 TagAI 钱包确认领取。'
+        o={...o,keep:await send(encodeFunctionData({abi,functionName:'keepNFT',args:[listing]}),0n)}
+        save(o)
+      }
+      const kept=await rpc.waitForTransactionReceipt({hash:o.keep!})
+      if(kept.status!=='success'){save({draw:o.draw});throw Error('领取未成功，可继续领取，无需再次支付抽卡费。')}
+      if(await holder()!==expected) throw Error('已提交领取，等待所有权确认。')
+    }
+    done.value=true;message.value='已领取到你的钱包';return
+  }
+  message.value='请求仍在处理中，可稍后继续查看。'
+}
+async function play(processQueue=false) {
+  if(busy.value)return
+  busy.value=true
+  try {
+    await navigator.locks.request(key,{ifAvailable:true},async lock=>{
+      if(!lock)throw Error('另一窗口正在处理本次抽取。')
+      await identify()
+      if(!owner.value)throw Error('请连接游戏账号对应的 TagAI 钱包。')
+      const stored=localStorage.getItem(key)
+      if(stored)order.value=JSON.parse(stored)
+      if(!order.value){
+        const accepted=quote.value
+        await refresh()
+        if(!accepted || accepted[2]!==quote.value![2])throw Error('报价已更新，请核对后再次确认。')
+        message.value='请在 TagAI 钱包确认本次抽取…'
+        const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2])
+        save({draw})
+      }
+      await settle(order.value!,processQueue)
+    })
+  } catch(e){message.value=e instanceof Error?e.message.split('\n')[0]!:'连接失败，请重试。'}
+  finally {busy.value=false;if(owner.value)rpc.getBalance({address:owner.value}).then(v=>balance.value=v).catch(()=>{})}
+}
+async function init() {
+  try{const saved=localStorage.getItem(key);order.value=saved?JSON.parse(saved):undefined;await refresh();message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'}
+  catch{message.value='请核对游戏登录与网络后刷新。'}
+}
+onMounted(init)
+function reset(){processAvailable.value=false;localStorage.removeItem(key);order.value=undefined;done.value=false;card.value=undefined;void init()}
+</script>
+<template>
+<main class="gacha"><h1>Pokemon NFT Gacha</h1><div class="panels"><section>
+<h2>混合池抽卡</h2><p>每次抽取一件资产，可能是宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。结果默认领取到钱包。</p>
+<p>本次价格 <b>{{ quote ? formatEther(quote[2])+' BNB' : '读取中…' }}</b> · 网络费另计</p>
+<button v-if="!done" :disabled="busy || !owner || (!order && !quote)" @click="play(false)">{{ busy?'处理中…':order?'继续查看 / 领取':'确认 Gacha 抽卡' }}</button>
+<button v-else @click="reset">返回柜台</button><button v-if="processAvailable && !done" :disabled="busy" @click="play(true)">处理就绪请求</button>
+<a v-if="done && !card" href="https://begbet.fun/portfolio" target="_blank" rel="noopener">核对退款</a><p role="status" :class="{seeking:busy}">{{message}}</p>
+<article v-if="card && done" role="dialog" aria-modal="true" aria-label="已领取资产" class="reward"><p>已领取到你的钱包</p><img v-if="card.image" :src="card.image" alt="抽取结果"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>{{card.collection}} · Token #{{card.id}}</small><button autofocus @click="reset">返回柜台</button></article>
+</section><aside><h2>我的钱包</h2><strong>{{balance===undefined?'—':formatEther(balance)}} BNB</strong><small>{{expected}}</small><button v-if="accounts.getAccountInfo?.walletType===0" :disabled="busy" @click="modal.setModalVisible(true,GlobalModalType.ChoseWallet)">连接已绑定的钱包</button><button :disabled="busy" @click="init">刷新</button><a v-if="order" :href="'https://bscscan.com/tx/'+(order.keep||order.draw)" target="_blank" rel="noopener">查看交易</a></aside></div></main>
+</template>
+<style scoped>
+.gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha button:disabled{opacity:.55}.reward{position:fixed;z-index:10;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(88vw,420px);max-height:85vh;overflow:auto;padding:20px;background:#fff9df;border:4px double #405361;border-radius:12px;box-shadow:0 0 0 100vmax #14263899}.gacha img{max-height:200px}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
+</style>
