@@ -34,17 +34,23 @@ const gameOrigin = 'https://pokemon.tagai.fun'
 const embedded = params.get('embed') === '1' && window.parent !== window
 const visible = ref(window.parent === window)
 const keepAvailable = ref(false)
-const primary = ref<HTMLButtonElement>()
+const primary = ref<HTMLButtonElement | HTMLAnchorElement>()
+const walletPage = '/api/pokemon-draw?' + new URLSearchParams({wallet:expected, returnTo:'game'})
+const fromGame = !embedded && params.get('returnTo') === 'game'
+function returnToGame() {
+  if (history.length > 1) history.back()
+  else location.assign(gameOrigin)
+}
 function panelState(event:MessageEvent) {
   if (event.source===window.parent && event.origin===gameOrigin && typeof event.data?.pokemonDrawVisible==='boolean')
     visible.value=event.data.pokemonDrawVisible
 }
 function handleKey(event:KeyboardEvent) {
-  if (!embedded || !visible.value || event.repeat || event.isComposing || busy.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!visible.value || event.repeat || event.isComposing || busy.value || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key.toLowerCase()==='s') {
     event.preventDefault()
     primary.value?.click()
-  } else if (event.key==='Escape') {
+  } else if (embedded && event.key==='Escape') {
     window.parent.postMessage('pokemon:gacha:close',gameOrigin)
   }
 }
@@ -70,10 +76,8 @@ async function refresh() {
   ]})
   balance.value=b; quote.value=q; minimum.value=w
 }
-async function send(data:Hash,value:bigint) {
-  await identify()
-  const address=owner.value
-  if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
+const walletConnected = ref(false)
+async function resolveSigner(address: Address) {
   const injected = (window as any).ethereum
   let signer
   const addresses = injected && await injected.request({method:'eth_accounts'}).catch(()=>[])
@@ -83,11 +87,35 @@ async function send(data:Hash,value:bigint) {
   } else {
     signer=await (await import('@/react_app/drawWallet.jsx')).connectedSigner(address)
   }
-  const active=(await signer.getAddresses()).find((a:string)=>a.toLowerCase()===address)
+  const addressesOnSigner = await signer.getAddresses()
+  if (!addressesOnSigner.some(a=>a.toLowerCase()===address) || await signer.getChainId()!==56)
+    throw Error('钱包账户或网络与游戏不匹配。')
+  return signer
+}
+async function connectWallet() {
+  if (busy.value) return
+  busy.value=true
+  message.value='正在连接绑定钱包…'
+  try {
+    await identify()
+    if (!owner.value) throw Error('游戏钱包未绑定。')
+    await resolveSigner(owner.value)
+    walletConnected.value=true
+    message.value='已连接绑定钱包 · BNB Smart Chain'
+  } catch (error) {
+    walletConnected.value=false
+    message.value=error instanceof Error ? error.message : '钱包连接失败，可重试。'
+  } finally {busy.value=false}
+}
+async function send(data:Hash,value:bigint) {
+  await identify()
+  const address=owner.value
+  if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
+  const signer=await resolveSigner(address)
   const tx={account:address,to:core,data,value}
   const [gas,price,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getGasPrice(),rpc.getBalance({address})])
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
-  if(active?.toLowerCase()!==expected || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
+  if(!(await signer.getAddresses()).some(a=>a.toLowerCase()===address) || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
   return signer.sendTransaction({...tx,chain:signer.chain})
 }
 async function describe(collection:Address,id:bigint) {
@@ -189,12 +217,14 @@ async function init() {
   catch{message.value='请核对游戏登录与网络后刷新。'}
 }
 onMounted(()=>{
+  window.addEventListener('keydown',handleKey)
   if (embedded) {
     window.addEventListener('message',panelState)
-    window.addEventListener('keydown',handleKey)
     window.parent.postMessage('pokemon:gacha:ready',gameOrigin)
   }
-  void init()
+  void init().then(() => {
+    if (fromGame && owner.value) void connectWallet()
+  })
 })
 async function reset() {
   if (busy.value) return
@@ -221,13 +251,16 @@ async function reset() {
 <p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
 <p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> · 网络费另计</p>
 <p role="status">{{message}}</p>
-<button v-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
+<a v-if="embedded" ref="primary" :href="walletPage" target="_top">在当前标签页连接钱包 · S</a>
+<button v-else-if="!order && !walletConnected" ref="primary" :disabled="busy || !owner" @click="connectWallet">{{busy ? '连接中…' : '连接绑定钱包 · S'}}</button>
+<button v-else-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
 {{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
 <button v-else ref="primary" @click="reset">完成 · S</button></section>
 <aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
 
-<button :disabled="busy" @click="init">刷新</button></aside></div></main>
+<button :disabled="busy" @click="init">刷新</button>
+<button v-if="fromGame" :disabled="busy" @click="returnToGame">返回游戏</button></aside></div></main>
 </template>
 <style scoped>
-.gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha button:disabled{opacity:.55}.gacha img{display:block;max-height:28dvh;max-width:100%;margin:8px auto;object-fit:contain}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
+.gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha a{width:fit-content;padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54;color:inherit;text-decoration:none}.gacha button:disabled{opacity:.55}.gacha img{display:block;max-height:28dvh;max-width:100%;margin:8px auto;object-fit:contain}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
 </style>
