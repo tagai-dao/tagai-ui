@@ -2,7 +2,7 @@
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {bsc} from 'viem/chains'
 import {createPublicClient, createWalletClient, custom, fallback, http, decodeEventLog, encodeFunctionData, formatEther, isAddress, parseAbi, type Address, type Hash} from 'viem'
-const core:Address = '0x7C9028e6BC41b21343c6CBFE41b59a6eA833aa30'
+import {core, multicallAddress, readDrawQuote} from '@/utils/begbetQuote.mjs'
 const renaiss = '0xf8646a3ca093e97bb404c3b25e675c0394dd5b30'
 const abi = parseAbi([
   'function quoteAcquisitionPrice() view returns (uint256,uint256,uint256)',
@@ -16,8 +16,7 @@ const abi = parseAbi([
   'function keepNFT(uint256 listingId)',
   'event AcquisitionRequested(uint256 indexed requestId,address indexed purchaser,uint256 acquisitionFee,uint256 totalWeight)'
 ])
-const multicallAddress = '0xca11bde05977b3631167028862be2a173976ca11' as const
-const balanceAbi = parseAbi(['function getEthBalance(address) view returns (uint256)'])
+const quotedGasPrice = ref(0n)
 const nft = parseAbi(['function ownerOf(uint256) view returns (address)','function tokenURI(uint256) view returns (string)'])
 const rpc = createPublicClient({chain:bsc, transport:fallback(
   ['https://bsc-rpc.publicnode.com','https://bsc-dataseed.bnbchain.org','https://rpc-bsc.48.club']
@@ -68,13 +67,11 @@ async function identify() {
 }
 async function refresh() {
   await identify()
-  const blockNumber = await rpc.getBlockNumber()
-  const [q,w,b] = await rpc.multicall({multicallAddress, blockNumber, allowFailure:false, contracts:[
-    {address:core,abi,functionName:'quoteAcquisitionPrice'},
-    {address:core,abi,functionName:'weightedBackingTotal'},
-    {address:multicallAddress,abi:balanceAbi,functionName:'getEthBalance',args:[expected as Address]}
-  ]})
-  balance.value=b; quote.value=q; minimum.value=w
+  const result = await readDrawQuote(rpc, expected as Address)
+  balance.value=result.balance
+  minimum.value=result.minimum
+  quotedGasPrice.value=result.gasPrice
+  quote.value=result.price
 }
 const walletConnected = ref(false)
 async function resolveSigner(address: Address) {
@@ -107,16 +104,18 @@ async function connectWallet() {
     message.value=error instanceof Error ? error.message : '钱包连接失败，可重试。'
   } finally {busy.value=false}
 }
-async function send(data:Hash,value:bigint) {
+async function send(data:Hash,value:bigint, fixedGasPrice?:bigint) {
   await identify()
   const address=owner.value
   if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
   const signer=await resolveSigner(address)
-  const tx={account:address,to:core,data,value}
-  const [gas,price,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getGasPrice(),rpc.getBalance({address})])
+  const price=fixedGasPrice ?? await rpc.getGasPrice()
+  const tx={account:address,to:core,data,value,gasPrice:price,type:'legacy' as const}
+  const [estimate,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getBalance({address})])
+  const gas=(estimate*120n+99n)/100n
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
   if(!(await signer.getAddresses()).some(a=>a.toLowerCase()===address) || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
-  return signer.sendTransaction({...tx,chain:signer.chain})
+  return signer.sendTransaction({...tx,gas,chain:signer.chain})
 }
 async function describe(collection:Address,id:bigint) {
   const isCard=collection.toLowerCase()===renaiss
@@ -204,7 +203,7 @@ async function play(processQueue=false, keep=false) {
         await refresh()
         if(!accepted || accepted[2]!==quote.value![2])throw Error('报价已更新，请核对后再次确认。')
         message.value='请在绑定钱包中确认本次抽取…'
-        const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2])
+        const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2],quotedGasPrice.value)
         save({draw})
       }
       await settle(order.value!,processQueue,keep)
@@ -249,7 +248,7 @@ async function reset() {
 <section aria-label="卡牌揭晓"><h2>{{ card ? '抽取结果' : '卡牌揭晓' }}</h2>
 <article v-if="card"><img v-if="card.image" :src="card.image" alt="本次抽取的资产"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>Token #{{card.id}}</small></article>
 <p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
-<p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> · 网络费另计</p>
+<p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> <span v-if="quote">（含随机数费用 {{formatEther(quote[1])}} BNB）</span> · 网络费另计</p>
 <p role="status">{{message}}</p>
 <a v-if="embedded" ref="primary" :href="walletPage" target="_top">在当前标签页连接钱包 · S</a>
 <button v-else-if="!order && !walletConnected" ref="primary" :disabled="busy || !owner" @click="connectWallet">{{busy ? '连接中…' : '连接绑定钱包 · S'}}</button>
