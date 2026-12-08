@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {useRoute} from 'vue-router'
-import {decodeEventLog, encodeFunctionData, formatEther, isAddress, parseAbi, type Address, type Hash} from 'viem'
-import {getPreparedWalletClient, getReadOnlyClient} from '@/utils/wallets'
-import {useModalStore} from '@/stores/common'
-import {GlobalModalType} from '@/types'
-import {useAccountStore} from '@/stores/web3'
-import {useChainStore} from '@/stores/chain'
-
+import {bsc} from 'viem/chains'
+import {createPublicClient, createWalletClient, custom, fallback, http, decodeEventLog, encodeFunctionData, formatEther, isAddress, parseAbi, type Address, type Hash} from 'viem'
 const core:Address = '0x7C9028e6BC41b21343c6CBFE41b59a6eA833aa30'
 const renaiss = '0xf8646a3ca093e97bb404c3b25e675c0394dd5b30'
 const abi = parseAbi([
@@ -25,17 +19,19 @@ const abi = parseAbi([
 const multicallAddress = '0xca11bde05977b3631167028862be2a173976ca11' as const
 const balanceAbi = parseAbi(['function getEthBalance(address) view returns (uint256)'])
 const nft = parseAbi(['function ownerOf(uint256) view returns (address)','function tokenURI(uint256) view returns (string)'])
-const rpc = getReadOnlyClient(56), accounts = useAccountStore(), chain = useChainStore()
-const expected = String(useRoute().query.wallet || '').toLowerCase()
+const rpc = createPublicClient({chain:bsc, transport:fallback(
+  ['https://bsc-rpc.publicnode.com','https://bsc-dataseed.bnbchain.org','https://rpc-bsc.48.club']
+    .map(url=>http(url,{timeout:4000,retryCount:0})),{retryCount:0})})
+const params = new URLSearchParams(location.search)
+const expected = (params.get('wallet') || '').toLowerCase()
 const session = ref(''), balance = ref<bigint>(), quote = ref<readonly [bigint,bigint,bigint]>(), minimum = ref(0n)
-const owner = computed(() => isAddress(expected) && session.value === expected && accounts.getAccountInfo?.ethAddr?.toLowerCase() === expected && chain.activeChainId === 56 ? expected as Address : undefined)
-const modal = useModalStore()
+const owner = computed(() => isAddress(expected) && session.value === expected ? expected as Address : undefined)
 const key = 'pokemon:begbet:56:'+core+':'+expected
 type Order = {draw:Hash, keep?:Hash}
 const order = ref<Order>(), busy = ref(false), message = ref('正在读取钱包与报价…'), done = ref(false)
 const card = ref<{collection:Address, id:string, name:string, grade:string, image:string}>()
 const gameOrigin = 'https://pokemon.tagai.fun'
-const embedded = useRoute().query.embed === '1' && window.parent !== window
+const embedded = params.get('embed') === '1' && window.parent !== window
 const visible = ref(window.parent === window)
 const keepAvailable = ref(false)
 const primary = ref<HTMLButtonElement>()
@@ -44,7 +40,7 @@ function panelState(event:MessageEvent) {
     visible.value=event.data.pokemonDrawVisible
 }
 function handleKey(event:KeyboardEvent) {
-  if (!embedded || !visible.value || event.repeat || event.isComposing || modal.modalVisible || event.ctrlKey || event.metaKey || event.altKey) return
+  if (!embedded || !visible.value || event.repeat || event.isComposing || busy.value || event.ctrlKey || event.metaKey || event.altKey) return
   if (event.key.toLowerCase()==='s') {
     event.preventDefault()
     primary.value?.click()
@@ -60,7 +56,7 @@ onUnmounted(()=>{
 })
 function save(value:Order) { order.value=value; localStorage.setItem(key,JSON.stringify(value)) }
 async function identify() {
-  const r=await fetch('https://pokemon.tagai.fun/api/wallet-session',{credentials:'include',cache:'no-store'})
+  const r=await fetch('https://pokemon.tagai.fun/api/wallet-session',{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(10000)})
   session.value=r.ok ? String((await r.json()).wallet).toLowerCase() : ''
   if (!isAddress(expected) || session.value!==expected) throw Error('请返回游戏，以同一个 TagAI 账号重新进入商铺。')
 }
@@ -78,8 +74,16 @@ async function send(data:Hash,value:bigint) {
   await identify()
   const address=owner.value
   if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
-  const signer=await getPreparedWalletClient(56)
-  const [active]=await signer.getAddresses()
+  const injected = (window as any).ethereum
+  let signer
+  const addresses = injected && await injected.request({method:'eth_accounts'}).catch(()=>[])
+  if (Array.isArray(addresses) && addresses.some(a=>String(a).toLowerCase()===address)) {
+    await injected.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x38'}]})
+    signer=createWalletClient({chain:bsc,transport:custom(injected)})
+  } else {
+    signer=await (await import('@/react_app/drawWallet.jsx')).connectedSigner(address)
+  }
+  const active=(await signer.getAddresses()).find((a:string)=>a.toLowerCase()===address)
   const tx={account:address,to:core,data,value}
   const [gas,price,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getGasPrice(),rpc.getBalance({address})])
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
@@ -171,7 +175,7 @@ async function play(processQueue=false, keep=false) {
         const accepted=quote.value
         await refresh()
         if(!accepted || accepted[2]!==quote.value![2])throw Error('报价已更新，请核对后再次确认。')
-        message.value='请在 TagAI 钱包确认本次抽取…'
+        message.value='请在绑定钱包中确认本次抽取…'
         const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2])
         save({draw})
       }
@@ -221,7 +225,7 @@ async function reset() {
 {{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
 <button v-else ref="primary" @click="reset">完成 · S</button></section>
 <aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
-<button v-if="accounts.getAccountInfo?.walletType===0" :disabled="busy" @click="modal.setModalVisible(true,GlobalModalType.ChoseWallet)">连接已绑定的钱包</button>
+
 <button :disabled="busy" @click="init">刷新</button></aside></div></main>
 </template>
 <style scoped>
