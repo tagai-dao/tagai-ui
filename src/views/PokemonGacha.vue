@@ -34,8 +34,30 @@ const key = 'pokemon:begbet:56:'+core+':'+expected
 type Order = {draw:Hash, keep?:Hash}
 const order = ref<Order>(), busy = ref(false), message = ref('正在读取钱包与报价…'), done = ref(false)
 const card = ref<{collection:Address, id:string, name:string, grade:string, image:string}>()
+const gameOrigin = 'https://pokemon.tagai.fun'
+const embedded = useRoute().query.embed === '1' && window.parent !== window
+const visible = ref(window.parent === window)
+const keepAvailable = ref(false)
+const primary = ref<HTMLButtonElement>()
+function panelState(event:MessageEvent) {
+  if (event.source===window.parent && event.origin===gameOrigin && typeof event.data?.pokemonDrawVisible==='boolean')
+    visible.value=event.data.pokemonDrawVisible
+}
+function handleKey(event:KeyboardEvent) {
+  if (!embedded || !visible.value || event.repeat || event.isComposing || modal.modalVisible || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key.toLowerCase()==='s') {
+    event.preventDefault()
+    primary.value?.click()
+  } else if (event.key==='Escape') {
+    window.parent.postMessage('pokemon:gacha:close',gameOrigin)
+  }
+}
 let mounted = true
-onUnmounted(()=>{mounted=false})
+onUnmounted(()=>{
+  mounted=false
+  window.removeEventListener('message',panelState)
+  window.removeEventListener('keydown',handleKey)
+})
 function save(value:Order) { order.value=value; localStorage.setItem(key,JSON.stringify(value)) }
 async function identify() {
   const r=await fetch('https://pokemon.tagai.fun/api/wallet-session',{credentials:'include',cache:'no-store'})
@@ -55,13 +77,13 @@ async function refresh() {
 async function send(data:Hash,value:bigint) {
   await identify()
   const address=owner.value
-  if (!address || !mounted) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
+  if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
   const signer=await getPreparedWalletClient(56)
   const [active]=await signer.getAddresses()
   const tx={account:address,to:core,data,value}
   const [gas,price,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getGasPrice(),rpc.getBalance({address})])
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
-  if(active?.toLowerCase()!==expected || owner.value!==address || await signer.getChainId()!==56 || !mounted) throw Error('钱包或网络已切换，请重新核对。')
+  if(active?.toLowerCase()!==expected || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
   return signer.sendTransaction({...tx,chain:signer.chain})
 }
 async function describe(collection:Address,id:bigint) {
@@ -81,7 +103,7 @@ async function describe(collection:Address,id:bigint) {
   } catch { /* Collection and token ID remain available from the contract. */ }
 }
 const processAvailable = ref(false)
-async function settle(o:Order, processQueue=false) {
+async function settle(o:Order, processQueue=false, keep=false) {
   message.value='等待抽取交易确认…'
   const receipt=await rpc.waitForTransactionReceipt({hash:o.draw})
   if(receipt.status!=='success') {localStorage.removeItem(key);order.value=undefined;throw Error('抽取交易未成功，可重新获取报价。')}
@@ -120,7 +142,9 @@ async function settle(o:Order, processQueue=false) {
     if(await holder()!==expected){
       if(purchaser.toLowerCase()!==expected) throw Error('请在 BegBet 核对该资产的结算状态。')
       if(!o.keep){
-        message.value='已抽中！请在 TagAI 钱包确认领取。'
+        keepAvailable.value=true
+        if (!keep) {message.value='已揭晓。选择保留后，在钱包确认领取的网络费。';return}
+        message.value='请在钱包确认保留此资产…'
         o={...o,keep:await send(encodeFunctionData({abi,functionName:'keepNFT',args:[listing]}),0n)}
         save(o)
       }
@@ -132,7 +156,7 @@ async function settle(o:Order, processQueue=false) {
   }
   message.value='请求仍在处理中，可稍后继续查看。'
 }
-async function play(processQueue=false) {
+async function play(processQueue=false, keep=false) {
   if(busy.value)return
   busy.value=true
   try {
@@ -141,6 +165,7 @@ async function play(processQueue=false) {
       await identify()
       if(!owner.value)throw Error('请连接游戏账号对应的 TagAI 钱包。')
       const stored=localStorage.getItem(key)
+      if(!stored && order.value) throw Error('这笔订单已在其他页面处理，请重新进入柜台。')
       if(stored)order.value=JSON.parse(stored)
       if(!order.value){
         const accepted=quote.value
@@ -150,7 +175,7 @@ async function play(processQueue=false) {
         const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2])
         save({draw})
       }
-      await settle(order.value!,processQueue)
+      await settle(order.value!,processQueue,keep)
     })
   } catch(e){message.value=e instanceof Error?e.message.split('\n')[0]!:'连接失败，请重试。'}
   finally {busy.value=false;if(owner.value)rpc.getBalance({address:owner.value}).then(v=>balance.value=v).catch(()=>{})}
@@ -159,19 +184,46 @@ async function init() {
   try{const saved=localStorage.getItem(key);order.value=saved?JSON.parse(saved):undefined;await refresh();message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'}
   catch{message.value='请核对游戏登录与网络后刷新。'}
 }
-onMounted(init)
-function reset(){processAvailable.value=false;localStorage.removeItem(key);order.value=undefined;done.value=false;card.value=undefined;void init()}
+onMounted(()=>{
+  if (embedded) {
+    window.addEventListener('message',panelState)
+    window.addEventListener('keydown',handleKey)
+    window.parent.postMessage('pokemon:gacha:ready',gameOrigin)
+  }
+  void init()
+})
+async function reset() {
+  if (busy.value) return
+  busy.value=true
+  try {
+    await navigator.locks.request(key,async()=>{
+      const stored=localStorage.getItem(key)
+      if (stored && JSON.parse(stored).draw===order.value?.draw) localStorage.removeItem(key)
+      keepAvailable.value=false
+      processAvailable.value=false
+      order.value=undefined
+      done.value=false
+      card.value=undefined
+      await init()
+    })
+  } catch {message.value='订单暂时无法读取，请返回后重试。'}
+  finally {busy.value=false}
+}
 </script>
 <template>
-<main class="gacha"><h1>Pokemon NFT Gacha</h1><div class="panels"><section>
-<h2>混合池抽卡</h2><p>每次抽取一件资产，可能是宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。结果默认领取到钱包。</p>
-<p>本次价格 <b>{{ quote ? formatEther(quote[2])+' BNB' : '读取中…' }}</b> · 网络费另计</p>
-<button v-if="!done" :disabled="busy || !owner || (!order && !quote)" @click="play(false)">{{ busy?'处理中…':order?'继续查看 / 领取':'确认 Gacha 抽卡' }}</button>
-<button v-else @click="reset">返回柜台</button><button v-if="processAvailable && !done" :disabled="busy" @click="play(true)">处理就绪请求</button>
-<a v-if="done && !card" href="https://begbet.fun/portfolio" target="_blank" rel="noopener">核对退款</a><p role="status" :class="{seeking:busy}">{{message}}</p>
-<article v-if="card && done" role="dialog" aria-modal="true" aria-label="已领取资产" class="reward"><p>已领取到你的钱包</p><img v-if="card.image" :src="card.image" alt="抽取结果"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>{{card.collection}} · Token #{{card.id}}</small><button autofocus @click="reset">返回柜台</button></article>
-</section><aside><h2>我的钱包</h2><strong>{{balance===undefined?'—':formatEther(balance)}} BNB</strong><small>{{expected}}</small><button v-if="accounts.getAccountInfo?.walletType===0" :disabled="busy" @click="modal.setModalVisible(true,GlobalModalType.ChoseWallet)">连接已绑定的钱包</button><button :disabled="busy" @click="init">刷新</button><a v-if="order" :href="'https://bscscan.com/tx/'+(order.keep||order.draw)" target="_blank" rel="noopener">查看交易</a></aside></div></main>
+<main class="gacha"><h1>Pokemon NFT Gacha</h1><div class="panels">
+<section aria-label="卡牌揭晓"><h2>{{ card ? '抽取结果' : '卡牌揭晓' }}</h2>
+<article v-if="card"><img v-if="card.image" :src="card.image" alt="本次抽取的资产"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>Token #{{card.id}}</small></article>
+<p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
+<p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> · 网络费另计</p>
+<p role="status">{{message}}</p>
+<button v-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
+{{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
+<button v-else ref="primary" @click="reset">完成 · S</button></section>
+<aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
+<button v-if="accounts.getAccountInfo?.walletType===0" :disabled="busy" @click="modal.setModalVisible(true,GlobalModalType.ChoseWallet)">连接已绑定的钱包</button>
+<button :disabled="busy" @click="init">刷新</button></aside></div></main>
 </template>
 <style scoped>
-.gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha button:disabled{opacity:.55}.reward{position:fixed;z-index:10;inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(88vw,420px);max-height:85vh;overflow:auto;padding:20px;background:#fff9df;border:4px double #405361;border-radius:12px;box-shadow:0 0 0 100vmax #14263899}.gacha img{max-height:200px}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
+.gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha button:disabled{opacity:.55}.gacha img{display:block;max-height:28dvh;max-width:100%;margin:8px auto;object-fit:contain}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
 </style>
