@@ -20,13 +20,13 @@ const playUrl = computed(() => {
       .toLowerCase();
   if (!key || !/^[0-9a-f]{48}$/.test(key) || !domain) return "";
   if (import.meta.env.DEV && /^localhost:[0-9]+$/.test(domain))
-    return "http://" + key + "." + domain + "/index.html";
+    return "http://" + domain + "/g/" + key + "/index.html";
   if (
     !/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(domain) ||
     /(^|\.)tagai\.fun$/.test(domain)
   )
     return "";
-  return "https://" + key + "." + domain + "/index.html";
+  return "https://" + domain + "/g/" + key + "/index.html";
 });
 const base = "https://bsc-api.tagai.fun/tagclaw/desktop/games/";
 watch(
