@@ -54,7 +54,7 @@ async function resolveSocialPoolForClaim(
 ): Promise<string | undefined> {
   if (fromApi && isAddress(fromApi)) return fromApi
   if (fromReward && isAddress(fromReward)) return fromReward
-  if (version !== 10) return undefined
+  if (version < 10) return undefined
   try {
     const detail: any = await getCommunityDetail(props.reward.tick)
     const pool = detail?.socialPoolAddress
@@ -97,7 +97,7 @@ async function claim() {
     }
     const { signature, orderId, amount, deadline, socialPoolAddress: apiPool } = res
     lastOrderId = String(orderId)
-    if (usesNutboxSocialPool(rewardVersion)) {
+    if ((apiPool && isAddress(apiPool)) || usesNutboxSocialPool(rewardVersion)) {
       if (deadline == null) {
         console.warn('claim signature missing deadline', res)
         notify({ message: t('errMessage.paramsError'), type: 'error' })
@@ -109,8 +109,8 @@ async function claim() {
         apiPool,
         props.reward.socialPoolAddress,
       )
-      if (rewardVersion === 10 && !socialPoolAddress) {
-        console.warn('v10 claim missing socialPoolAddress', props.reward.tick)
+      if (rewardVersion >= 10 && !socialPoolAddress) {
+        console.warn('Nutbox claim missing database socialPoolAddress', props.reward.tick)
         notify({ message: t('errMessage.paramsError'), type: 'error' })
         return
       }

@@ -1307,7 +1307,7 @@ export const claimRewardV8 = async (
     let pool: string
     if (socialPoolAddress && isAddress(socialPoolAddress)) {
         pool = socialPoolAddress
-    } else if (v === 10) {
+    } else if (v >= 10) {
         throw errCode.PARAMS_ERROR
     } else {
         const tokenAbi = v >= 9 ? 'Token9' : 'Token8';
