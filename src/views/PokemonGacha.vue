@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {computed, onMounted, onUnmounted, ref} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {bsc} from 'viem/chains'
-import {createPublicClient, createWalletClient, custom, fallback, http, decodeEventLog, encodeFunctionData, formatEther, formatUnits, isAddress, parseAbi, type Address, type Hash} from 'viem'
+import {createPublicClient, createWalletClient, custom, fallback, http, decodeEventLog, encodeFunctionData, formatEther, isAddress, parseAbi, type Address, type Hash} from 'viem'
 import {core, multicallAddress, readDrawQuote} from '@/utils/begbetQuote.mjs'
 const renaiss = '0xf8646a3ca093e97bb404c3b25e675c0394dd5b30'
 const abi = parseAbi([
@@ -36,17 +36,53 @@ const keepAvailable = ref(false)
 const primary = ref<HTMLButtonElement | HTMLAnchorElement>()
 const walletPage = '/api/pokemon-draw?' + new URLSearchParams({wallet:expected, returnTo:'game'})
 const fromGame = !embedded && params.get('returnTo') === 'game'
-function returnToGame() {
-  if (history.length > 1) history.back()
-  else location.assign(gameOrigin)
+let signerWindow: Window | null = null
+let returnTimer: number | undefined
+const returnHint = ref('')
+const returnRequested = ref(false)
+function openSigner() {
+  if (signerWindow && !signerWindow.closed) {
+    signerWindow.focus()
+    return
+  }
+  signerWindow = window.open(walletPage, '_blank')
+  if (!signerWindow) message.value = '请允许此页面打开签名窗口，然后再试一次。'
 }
+function returnToGame() {
+  const opener = window.opener
+  if (!opener || opener.closed) {
+    returnHint.value = '请切换到原来的游戏标签页，在店铺面板点击「返回游戏」。'
+    return
+  }
+  opener.postMessage('pokemon:signer:return', location.origin)
+  opener.focus()
+  clearTimeout(returnTimer)
+  returnTimer = window.setTimeout(() => {
+    returnHint.value = '请切换到原来的游戏标签页，在店铺面板点击「返回游戏」。'
+  }, 1500)
+}
+function signerMessage(event: MessageEvent) {
+  if (event.origin !== location.origin) return
+  if (embedded && signerWindow && event.source === signerWindow && event.data === 'pokemon:signer:return') {
+    window.parent.postMessage('pokemon:gacha:close', gameOrigin)
+    signerWindow.postMessage('pokemon:signer:returned', location.origin)
+  } else if (fromGame && window.opener && event.source === window.opener && event.data === 'pokemon:signer:returned') {
+    clearTimeout(returnTimer)
+    returnRequested.value = true
+    returnHint.value = '已返回店铺。当前操作结束后，本页将自动关闭。'
+    if (!busy.value) window.close()
+  }
+}
+watch(busy, active => {
+  if (!active && returnRequested.value) window.close()
+})
 function panelState(event:MessageEvent) {
   if (event.source===window.parent && event.origin===gameOrigin && typeof event.data?.pokemonDrawVisible==='boolean')
     visible.value=event.data.pokemonDrawVisible
 }
 function handleKey(event:KeyboardEvent) {
   if (!visible.value || event.repeat || event.isComposing || busy.value || event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [data-pack-panel]')) return
+  if (event.target instanceof HTMLElement && event.target.closest('input, textarea')) return
   if (event.key.toLowerCase()==='s') {
     event.preventDefault()
     primary.value?.click()
@@ -57,6 +93,8 @@ function handleKey(event:KeyboardEvent) {
 let mounted = true
 onUnmounted(()=>{
   mounted=false
+  clearTimeout(returnTimer)
+  window.removeEventListener('message',signerMessage)
   window.removeEventListener('message',panelState)
   window.removeEventListener('keydown',handleKey)
 })
@@ -118,76 +156,10 @@ async function send(data:Hash,value:bigint, fixedGasPrice?:bigint) {
   if(!(await signer.getAddresses()).some(a=>a.toLowerCase()===address) || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
   return signer.sendTransaction({...tx,gas,chain:signer.chain})
 }
-// BegBet's BSC deployment paired with the configured acquisition contract.
-const wrapper = '0xb3b9Ff5508dC59887A1d543548D72EfE2C808f30'
-const packAbi = parseAbi(['function contentsUI(uint256) view returns (address[],uint256[])','function ownerOf(uint256) view returns (address)','function isUnwrappable(uint256) view returns (bool)','function unwrap(uint256)'])
-const erc20 = parseAbi(['function symbol() view returns (string)','function decimals() view returns (uint8)'])
-const packId = ref('')
-const preview = ref<{id:string, assets:string[]}>()
-const unwrapHash = ref<Hash>()
-const unwrapped = ref(false)
-const ownedPacks = ref<string[]>([])
-const packStatus = ref('')
-async function loadPacks() {
-  try {
-    await identify()
-    const account = owner.value!
-    const response = await fetch('/api/pokemon-pack-list?account='+account,{cache:'no-store'})
-    if (!response.ok) throw Error()
-    const ids:string[] = await response.json()
-    const blockNumber = await rpc.getBlockNumber({cacheTime:0})
-    const listings = ids.length ? await rpc.multicall({multicallAddress,blockNumber,allowFailure:true,contracts:ids.map(id=>({address:core,abi,functionName:'listings' as const,args:[BigInt(id)] as const}))}) : []
-    const candidates = [...new Set(listings.flatMap(r=>r.status==='success' && r.result[0].toLowerCase()===wrapper.toLowerCase()?[r.result[3]]:[]))]
-    const holders = candidates.length ? await rpc.multicall({multicallAddress,blockNumber,allowFailure:true,contracts:candidates.map(id=>({address:wrapper,abi:packAbi,functionName:'ownerOf' as const,args:[id] as const}))}) : []
-    ownedPacks.value=candidates.filter((_,i)=>holders[i]?.result?.toLowerCase()===account).map(String)
-    packStatus.value=ownedPacks.value.length?'':'抽奖记录中暂未找到可领取的包，也可以输入 Token ID 查看。'
-  } catch {packStatus.value='暂时无法读取持有列表，可刷新或输入 Token ID。'}
-}
-async function checkPack(confirm = false) {
-  if (busy.value || embedded) return
-  busy.value = true
-  const previous = preview.value
-  preview.value = undefined
-  try {
-    await identify()
-    const account = owner.value
-    if (!account || !/^\d{1,78}$/.test(packId.value)) throw Error('请输入包装 NFT 的十进制 Token ID。')
-    const id = BigInt(packId.value)
-    if (id >= 2n**256n) throw Error('Token ID 超出范围。')
-    const blockNumber = await rpc.getBlockNumber({cacheTime:0})
-    const base = {address:wrapper, abi:packAbi, args:[id]} as const
-    const [holder,ready,[tokens,amounts]] = await rpc.multicall({multicallAddress,blockNumber,allowFailure:false,contracts:[
-      {...base,functionName:'ownerOf'}, {...base,functionName:'isUnwrappable'}, {...base,functionName:'contentsUI'}]})
-    if (holder.toLowerCase() !== account) throw Error('此 NFT 当前不在游戏绑定的钱包中。')
-    if (!ready) throw Error('合约暂未开放此包解包，请稍后重试。')
-    if (!tokens.length || tokens.length !== amounts.length) throw Error('无法确认包装内容。')
-    const symbols = await rpc.multicall({multicallAddress,blockNumber,allowFailure:false,contracts:tokens.map(address=>({address,abi:erc20,functionName:'symbol' as const}))})
-    const decimals = await rpc.multicall({multicallAddress,blockNumber,allowFailure:false,contracts:tokens.map(address=>({address,abi:erc20,functionName:'decimals' as const}))})
-    const assets = tokens.map((token,i)=>formatUnits(amounts[i]!,decimals[i]!)+' '+symbols[i]+' · '+token)
-    if (!confirm || previous?.id !== id.toString() || JSON.stringify(previous.assets)!==JSON.stringify(assets)) {
-      preview.value={id:id.toString(),assets}
-      message.value='请核对包装内容。解包会销毁 NFT，将所列代币转入同一钱包。'
-      return
-    }
-    const signer = await resolveSigner(account)
-    await identify()
-    if(owner.value!==account || !mounted || !visible.value) throw Error('请重新核对当前账号。')
-    const {request} = await rpc.simulateContract({address:wrapper,abi:packAbi,functionName:'unwrap',args:[id],account})
-    unwrapHash.value = await signer.writeContract({...request,chain:bsc,account})
-    message.value='解包已提交，正在等待链上确认。'
-    const receipt = await rpc.waitForTransactionReceipt({hash:unwrapHash.value!})
-    if(receipt.status!=='success') throw Error('解包交易未成功。')
-    unwrapped.value=true
-    void loadPacks()
-    message.value='解包成功。请在 TagAI 的 bStocks 页面选择对应资产并确认卖出。'
-  } catch(e) {message.value=e instanceof Error?e.message.split('\n')[0]!:'查询或解包失败。'}
-  finally {busy.value=false}
-}
 async function describe(collection:Address,id:bigint) {
   const isCard=collection.toLowerCase()===renaiss
   const details={collection,id:id.toString(),name:isCard?'Renaiss 收藏卡':'bStocks 代币包',grade:'',image:''}
   card.value=details
-  if(collection.toLowerCase()===wrapper.toLowerCase()) packId.value=id.toString()
   try {
     let meta
     if(isCard) {
@@ -283,14 +255,14 @@ async function init() {
   catch{message.value='请核对游戏登录与网络后刷新。'}
 }
 onMounted(()=>{
+  window.addEventListener('message',signerMessage)
   window.addEventListener('keydown',handleKey)
   if (embedded) {
     window.addEventListener('message',panelState)
     window.parent.postMessage('pokemon:gacha:ready',gameOrigin)
   }
-  if (!embedded) void loadPacks()
   void init().then(() => {
-    if (fromGame && params.get('panel')!=='packs' && owner.value) void connectWallet()
+    if (fromGame && owner.value) void connectWallet()
   })
 })
 async function reset() {
@@ -312,21 +284,13 @@ async function reset() {
 }
 </script>
 <template>
-<main class="gacha"><h1>Pokemon NFT Gacha</h1><a v-if="embedded" :href="walletPage+'&panel=packs'" target="_top">解包已持有的 bStocks 包</a><section v-if="!embedded" data-pack-panel><h3>bStocks 奖品解包</h3>
-<p v-if="packStatus">{{packStatus}}</p><button v-for="id in ownedPacks" :key="id" :disabled="busy" @click="packId=id;unwrapped=false;unwrapHash=undefined;checkPack()">解包 #{{id}}</button>
-<button :disabled="busy" @click="loadPacks">刷新持有列表</button><label>包装 NFT 的 Token ID<input v-model.trim="packId" :disabled="busy" inputmode="numeric" @input="preview=undefined;unwrapped=false;unwrapHash=undefined"></label>
-<button :disabled="busy || !owner || !packId" @click="checkPack()">查看包装内容</button>
-<ul v-if="preview"><li v-for="asset in preview.assets" :key="asset">{{asset}}</li></ul>
-<button v-if="preview" :disabled="busy" @click="checkPack(true)">确认销毁包装并领取代币</button>
-<a v-if="unwrapHash" :href="'https://bscscan.com/tx/'+unwrapHash" target="_blank" rel="noopener">查看解包交易</a>
-<a href="https://tagai.fun/bsc?tab=bstocks" target="_blank" rel="noopener">{{unwrapped?'去 TagAI 卖出 bStocks':'打开 TagAI bStocks'}}</a>
-</section><div class="panels">
+<main class="gacha"><h1>Pokemon NFT Gacha</h1><div class="panels">
 <section aria-label="卡牌揭晓"><h2>{{ card ? '抽取结果' : '卡牌揭晓' }}</h2>
 <article v-if="card"><img v-if="card.image" :src="card.image" alt="本次抽取的资产"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>Token #{{card.id}}</small></article>
 <p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
 <p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> <span v-if="quote">（含随机数费用 {{formatEther(quote[1])}} BNB）</span> · 网络费另计</p>
 <p role="status">{{message}}</p>
-<a v-if="embedded" ref="primary" :href="walletPage" target="_top">在当前标签页连接钱包 · S</a>
+<button v-if="embedded" ref="primary" @click="openSigner">打开钱包签名页 · S</button>
 <button v-else-if="!order && !walletConnected" ref="primary" :disabled="busy || !owner" @click="connectWallet">{{busy ? '连接中…' : '连接绑定钱包 · S'}}</button>
 <button v-else-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
 {{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
@@ -334,7 +298,7 @@ async function reset() {
 <aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
 
 <button :disabled="busy" @click="init">刷新</button>
-<button v-if="fromGame" :disabled="busy" @click="returnToGame">返回游戏</button></aside></div></main>
+<button v-if="fromGame" @click="returnToGame">返回游戏</button><p v-if="returnHint" role="status">{{returnHint}}</p></aside></div></main>
 </template>
 <style scoped>
 .gacha{max-width:860px;margin:auto;padding:24px;color:#263a4a;font-family:system-ui}.gacha h1,.gacha h2,.gacha h3{font-weight:800}.gacha h1{font-size:1.6rem;margin:0 0 16px}.panels{display:grid;grid-template-columns:3fr 2fr;gap:12px;align-items:start}.panels>*{min-width:0;background:#fff9df;border:3px solid #405361;border-radius:12px;padding:16px;box-shadow:0 4px #243441}.gacha p,.gacha button,.gacha a{margin-top:12px}.gacha small,.gacha strong,.gacha a{display:block;overflow-wrap:anywhere}.gacha button{padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54}.gacha a{width:fit-content;padding:8px 14px;border:2px solid #334555;border-radius:6px;background:#ffcf54;color:inherit;text-decoration:none}.gacha button:disabled{opacity:.55}.gacha img{display:block;max-height:28dvh;max-width:100%;margin:8px auto;object-fit:contain}.seeking:before{content:'◓';display:inline-block;margin-right:6px;animation:spin 1.2s infinite linear}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.seeking:before{animation:none}}@media(max-width:520px){.gacha{padding:10px}.panels{grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:6px}.panels>*{padding:8px}}
