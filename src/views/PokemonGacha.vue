@@ -46,6 +46,7 @@ function panelState(event:MessageEvent) {
 }
 function handleKey(event:KeyboardEvent) {
   if (!visible.value || event.repeat || event.isComposing || busy.value || event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [data-pack-panel]')) return
   if (event.key.toLowerCase()==='s') {
     event.preventDefault()
     primary.value?.click()
@@ -311,7 +312,7 @@ async function reset() {
 }
 </script>
 <template>
-<main class="gacha"><h1>Pokemon NFT Gacha</h1><a v-if="embedded" :href="walletPage+'&panel=packs'" target="_top">解包已持有的 bStocks 包</a><section v-if="!embedded"><h3>bStocks 奖品解包</h3>
+<main class="gacha"><h1>Pokemon NFT Gacha</h1><a v-if="embedded" :href="walletPage+'&panel=packs'" target="_top">解包已持有的 bStocks 包</a><section v-if="!embedded" data-pack-panel><h3>bStocks 奖品解包</h3>
 <p v-if="packStatus">{{packStatus}}</p><button v-for="id in ownedPacks" :key="id" :disabled="busy" @click="packId=id;unwrapped=false;unwrapHash=undefined;checkPack()">解包 #{{id}}</button>
 <button :disabled="busy" @click="loadPacks">刷新持有列表</button><label>包装 NFT 的 Token ID<input v-model.trim="packId" :disabled="busy" inputmode="numeric" @input="preview=undefined;unwrapped=false;unwrapHash=undefined"></label>
 <button :disabled="busy || !owner || !packId" @click="checkPack()">查看包装内容</button>
