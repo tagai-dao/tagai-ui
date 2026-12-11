@@ -166,7 +166,7 @@ async function approve() {
       <p>{{ busy ? "正在返回 TagClaw Desktop…" : "已登录 TagAI" }}</p>
       <button v-if="message" :disabled="busy" @click="approve">重试返回 Desktop</button>
     </template>
-    <p v-else>已登录 TagAI。</p>
+    <p v-else>已登录 TagAI。请从 Studio 发起登录，再返回此页授权。</p>
     <p role="status">{{ message }}</p>
   </main>
 </template>
