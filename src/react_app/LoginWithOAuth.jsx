@@ -6,7 +6,7 @@ import {Capacitor, registerPlugin} from '@capacitor/core';
 import {usePrivyStore} from "@/stores/privy";
 import {clearBlinkLoginReturn, saveBlinkLoginReturn} from '@/utils/blinkLoginReturn.ts';
 
-export default function LoginWithOAuth({returnPath, label = 'Log in with Twitter', compact = false, pokemon = false}) {
+export default function LoginWithOAuth({returnPath, provider = 'twitter', label = 'Log in with Twitter', compact = false, pokemon = false}) {
     const { state, loading, initOAuth } = useLoginWithOAuth();
     const { getAccessToken } = usePrivy();
     const privyStore = usePrivyStore();
@@ -28,20 +28,23 @@ export default function LoginWithOAuth({returnPath, label = 'Log in with Twitter
     }, []);
 
     useEffect(() => {
-        if (Capacitor.getPlatform() !== 'android') return;
+        const platform = Capacitor.getPlatform();
+        if (platform !== 'android' && !(platform === 'ios' && provider === 'google')) return;
         let disposed = false;
         const handles = [];
         const keep = (handle) => disposed ? handle.remove() : handles.push(handle);
         import('@capacitor/app').then(({App}) => App.addListener('appStateChange', ({isActive}) => {
-            // Closing Chrome without authorizing must not leave the login button disabled.
+            // Returning without authorizing must not leave the button disabled.
             if (isActive) setIsLoading(false);
         })).then(keep);
         registerPlugin('NativeOAuth').addListener('openFailed', () => {
-            reportAuthError(new Error('Unable to open authorization. Install or enable Chrome and try again.'));
+            if (!startedRef.current) return;
+            startedRef.current = false;
+            reportAuthError(new Error('Unable to open the authorization browser. Please try again.'));
             setIsLoading(false);
         }).then(keep);
         return () => { disposed = true; handles.forEach(handle => handle.remove()); };
-    }, [reportAuthError]);
+    }, [provider, reportAuthError]);
 
     useEffect(() => {
         if (!pokemon || Capacitor.isNativePlatform()) return;
@@ -67,11 +70,10 @@ export default function LoginWithOAuth({returnPath, label = 'Log in with Twitter
             if (returnPath && !saveBlinkLoginReturn(returnPath)) {
                 throw new Error('Unable to save the Blinks return page. Allow site storage and try again.');
             }
-            // Privy treats OAuth over an existing session as linking, and can skip
-            // completion entirely if X is already linked. Re-login needs a fresh flow.
-            if (pokemon && await getAccessToken()) await privyStore.signOut();
+            // Start a separate Google sign-in even when Privy still has an active session.
+            if ((pokemon || provider === 'google') && await getAccessToken()) await privyStore.signOut();
             window.localStorage.setItem('lastLoginTime', '0');
-            await runNativeBrowserOAuth(() => initOAuth({ provider: 'twitter' }));
+            await runNativeBrowserOAuth(() => initOAuth({ provider }), provider);
         } catch (err) {
             console.error(err);
             startedRef.current = false;
@@ -88,7 +90,7 @@ export default function LoginWithOAuth({returnPath, label = 'Log in with Twitter
             reportAuthError(state.error)
             setIsLoading(false);
         }
-        if(state.status==="success") {
+        if(state.status==="done" || state.status==="success") {
             startedRef.current = false;
             setIsLoading(false);
         }

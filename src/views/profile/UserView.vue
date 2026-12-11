@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted, ref, computed, watch} from "vue";
+import {ref, computed, watch} from "vue";
 import TabBlink from "@/views/profile/TabBlink.vue";
 import TabPost from "@/views/profile/TabPost.vue";
 import TabCreateCoin from "@/views/profile/TabCreateCoin.vue";
@@ -24,6 +24,7 @@ import { isAddress } from "viem";
 import { useChainStore } from "@/stores/chain";
 import ProfileFinancePanel from '@/components/profile/ProfileFinancePanel.vue'
 import { useProfileScroll } from '@/composables/useProfileScroll'
+import { isGoogleAccountId } from '@/utils/userProfile'
 
 const accStore = useAccountStore()
 const ipshareStore = useIpshareData()
@@ -142,16 +143,16 @@ watch(userEthAddr, (addr) => {
   }
 })
 
-onMounted(async () => {
-  const username = route.params.username as string
-  if (!username) {
+watch(() => route.params.username, async (key, _, onCleanup) => {
+  if (typeof key !== 'string' || !key) {
     router.replace('/')
     return;
   }
-  
-  const res = await getUserProfile(undefined, route.params.username as string)
-  userInfo.value = res as Account
-})
+  let current = true
+  onCleanup(() => { current = false })
+  const res = await (isGoogleAccountId(key) ? getUserProfile(key) : getUserProfile(undefined, key))
+  if (current) userInfo.value = res as Account
+}, { immediate: true })
 
 </script>
 

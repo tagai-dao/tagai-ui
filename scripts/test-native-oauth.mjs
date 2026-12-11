@@ -10,15 +10,18 @@ const js = ts.transpileModule(read('src/utils/nativeOAuthCallback.ts'), {
 }).outputText
 const {nativeOAuthCallbackPath: parse, NATIVE_OAUTH_REDIRECT_URL} = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`)
 const query = '?privy_oauth_code=code%2B%2F%3D&privy_oauth_state=state&privy_oauth_provider=twitter'
-test('HTTPS, host-canonicalized, and legacy callbacks preserve encoded OAuth values', () => {
+test('HTTPS, host-canonicalized, and legacy callbacks preserve encoded X and Google OAuth values', () => {
   for (const base of [NATIVE_OAUTH_REDIRECT_URL, NATIVE_OAUTH_REDIRECT_URL + '.html', 'tagai://auth-callback']) {
-    const path = parse(base + query + '&redirect=https://evil.example&access_token=secret#bad')
-    const url = new URL(path, 'https://tagai.fun')
-    assert.equal(url.pathname, '/callback')
-    assert.equal(url.searchParams.get('privy_oauth_code'), 'code+/=')
-    assert.equal(url.searchParams.get('privy_oauth_state'), 'state')
-    assert.equal(url.searchParams.size, 3)
-    assert.equal(url.hash, '')
+    for (const provider of ['twitter', 'google']) {
+      const path = parse(base + query.replace('provider=twitter', 'provider=' + provider) + '&redirect=https://evil.example&access_token=secret#bad')
+      const url = new URL(path, 'https://tagai.fun')
+      assert.equal(url.pathname, '/callback')
+      assert.equal(url.searchParams.get('privy_oauth_code'), 'code+/=')
+      assert.equal(url.searchParams.get('privy_oauth_state'), 'state')
+      assert.equal(url.searchParams.get('privy_oauth_provider'), provider)
+      assert.equal(url.searchParams.size, 3)
+      assert.equal(url.hash, '')
+    }
   }
 })
 test('untrusted, incomplete, ambiguous, or non-OAuth deep links are ignored', () => {
@@ -29,7 +32,7 @@ test('untrusted, incomplete, ambiguous, or non-OAuth deep links are ignored', ()
     'https://user@tagai.fun/native-oauth-redirect' + query,
     'tagai://auth-callback/other' + query, 'tagai://other' + query,
     NATIVE_OAUTH_REDIRECT_URL, NATIVE_OAUTH_REDIRECT_URL + query + '&privy_oauth_state=other',
-    NATIVE_OAUTH_REDIRECT_URL + query.replace('provider=twitter', 'provider=google'),
+    NATIVE_OAUTH_REDIRECT_URL + query.replace('provider=twitter', 'provider=github'),
     NATIVE_OAUTH_REDIRECT_URL + '?privy_oauth_code=c&privy_oauth_provider=twitter',
   ]) assert.equal(parse(value), null, value)
 })
@@ -47,6 +50,8 @@ test('browser fallback is package-bound, user initiated and never authenticates 
   assert.match(nodes.open.href, /^intent:\/\/auth-callback\?/)
   assert.match(nodes.open.href, /;package=fun.tagai.app;end$/)
   assert.doesNotMatch(nodes.open.href, /secret|access_token/)
+  runInNewContext(script, context(query.replace('provider=twitter', 'provider=google')))
+  assert.match(nodes.open.href, /privy_oauth_provider=google/)
   nodes.open.hidden = true
   runInNewContext(script, context(''))
   assert.equal(nodes.open.hidden, true)
@@ -56,7 +61,7 @@ test('native navigation uses a plugin, listener precedes mount, and return is no
   const native = read('src/utils/native.ts')
   assert.doesNotMatch(native, /locationPrototype|Object.getPrototypeOf/)
   assert.match(native, /await NativeOAuth.prepare\(\)/)
-  assert.match(native, /Capacitor.getPlatform\(\) !== 'android'/)
+  assert.match(native, /platform !== 'android'.*platform === 'ios'.*provider === 'google'/)
   assert.match(native, /await router.replace\(path\)/)
   assert.match(read('src/main.ts'), /initNativeApp\(router\)[\s\S]*?finally\(\(\) => app.mount/)
   assert.doesNotMatch(read('src/views/Callback.vue'), /setTimeout\(finish,/)

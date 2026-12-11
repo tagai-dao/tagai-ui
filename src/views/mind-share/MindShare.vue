@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import {getMindShareList} from "@/apis/api";
 import {type MindShare, ListType, MindShareType} from "@/types";
 import {handleErrorTip} from "@/utils/notify";
@@ -35,8 +36,9 @@ watch(mindShareType, (val) => {
 
 const mindShareList = ref<Array<MindShare>>([])
 
-const gotoProfile = (twitterUsername: string) => {
-  router.push(`/user/${twitterUsername}`)
+const gotoProfile = (user: MindShare) => {
+  const path = userProfilePath(user.twitterUsername, user.twitterId)
+  if (path) router.push(path)
 }
 
 const onRefresh = async () => {
@@ -137,7 +139,7 @@ onMounted(() => {
               <div class="min-w-[100px] max-w-[100px]">Last 7 days</div>
             </div>
             <div class="flex gap-2 items-center px-3 py-3 hover:bg-grey-light border-b-[0.5px] cursor-pointer"
-                 @click="gotoProfile(item.twitterUsername)"
+                 @click="gotoProfile(item)"
                  v-for="(item, index) of mindShareList" :key="item.twitterName">
               <div class="min-w-[50px] web:min-w-[80px] text-sm hidden web:block">{{index+1}}</div>
               <div class="min-w-[150px] max-w-[150px] web:min-w-[150px] web:max-w-full web:flex-1 flex gap-2 items-center">

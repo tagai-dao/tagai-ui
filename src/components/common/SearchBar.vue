@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import {onDeactivated, onMounted, onUnmounted, ref, watch} from "vue";
 import debounce from "lodash.debounce"
 import { searchCommunity, getTweetById, getTweetBySpaceId, searchMindShareByUsername, getTokenByTickOrCA } from "@/apis/api";
@@ -159,9 +160,10 @@ function gotoTweet(tweet: Tweet) {
   router.push(`/post-detail/${tweet.tweetId}`)
 }
 
-function gotoProfile(username: string) {
+function gotoProfile(user: MindShare) {
   dismissSearch()
-  router.push(`/user/${username}`)
+  const path = userProfilePath(user.twitterUsername, user.twitterId)
+  if (path) router.push(path)
 }
 
 </script>
@@ -219,7 +221,7 @@ function gotoProfile(username: string) {
             </div>
             <div class="flex gap-2 items-center px-3 py-3 hover:bg-grey-light border-b-[0.5px]"
                  v-for="(item, index) of mindShareList" :key="item.twitterName">
-              <button @click="gotoProfile(item.twitterUsername)" class="min-w-[140px] max-w-[120px] web:min-w-[140px] web:max-w-full web:flex-1 flex gap-2 items-center overflow-hidden">
+              <button @click="gotoProfile(item)" class="min-w-[140px] max-w-[120px] web:min-w-[140px] web:max-w-full web:flex-1 flex gap-2 items-center overflow-hidden">
                 <div class="w-6 h-6 min-w-6 web:w-8 web:h-8 web:min-w-8 web:min-h-8 bg-grey-light rounded-lg overflow-hidden">
                   <img class="w-6 h-6 web:w-8 web:h-8 object-cover" :src="item.profile || defaultAvatar" alt="">
                 </div>

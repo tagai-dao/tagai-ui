@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import SafeAvatar from '@/components/common/SafeAvatar.vue'
 import type {IpShareUser, Tweet} from "@/types";
 import {getIPShareList} from "@/apis/api";
@@ -61,7 +62,8 @@ function profile(ips: IpShareUser) {
 
 function  gotoUserPage(ips: IpShareUser) {
   console.log('ips', ips)
-  router.push({path : '/user/' + ips.twitterUsername})
+  const path = userProfilePath(ips.twitterUsername, ips.twitterId)
+  if (path) router.push(path)
 }
 
 onMounted(async () => {

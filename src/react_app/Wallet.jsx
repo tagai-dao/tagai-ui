@@ -1,27 +1,16 @@
-import React from "react";
-import {useOAuthTokens, usePrivy} from '@privy-io/react-auth';
-import {useEffect, useState} from "react";
+import {usePrivy} from '@privy-io/react-auth';
 
-export default function Wallet() {
+export default function Wallet({address}) {
     const {ready, authenticated, user, exportWallet} = usePrivy();
-    const [isAuthenticated, setIsAuthenticated] = useState(false)
-    const [hasEmbeddedWallet, setEmbeddedWallet] = useState(false)
-
-    useEffect(() => {
-        if(ready && authenticated) {
-            setIsAuthenticated(ready && authenticated)
-            const hasEmbeddedWallet = !!user.linkedAccounts.find(
-                (account) =>
-                    account.type === 'wallet' &&
-                    account.walletClientType === 'privy' &&
-                    account.chainType === 'ethereum'
-            );
-            setEmbeddedWallet(hasEmbeddedWallet)
-        }
-    }, [ready, authenticated])
+    const canExport = ready && authenticated && address && user?.linkedAccounts.some(account =>
+        account.type === 'wallet' &&
+        account.walletClientType === 'privy' &&
+        account.chainType === 'ethereum' &&
+        account.address.toLowerCase() === address.toLowerCase()
+    );
 
     return (
-        <button onClick={exportWallet} disabled={!isAuthenticated || !hasEmbeddedWallet}
+        <button onClick={() => exportWallet({address})} disabled={!canExport}
                 className='h-8 ml-3 bg-gradient-primary rounded-full px-3 text-white text-h5 hover:opacity-90 transition-all duration-200'>
             Export
         </button>

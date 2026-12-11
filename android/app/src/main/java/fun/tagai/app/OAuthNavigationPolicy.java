@@ -6,7 +6,7 @@ import java.util.Arrays;
 
 final class OAuthNavigationPolicy {
     private static final List<String> HOSTS = Arrays.asList(
-        "auth.privy.io", "privy.io", "twitter.com", "api.twitter.com", "x.com", "api.x.com"
+        "auth.privy.io", "privy.io", "twitter.com", "api.twitter.com", "x.com", "api.x.com", "accounts.google.com"
     );
 
     static boolean isAuthorizationUrl(String value) {

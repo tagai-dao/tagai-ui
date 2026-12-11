@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import SafeAvatar from '@/components/common/SafeAvatar.vue'
 import { ref, onMounted } from "vue";
 import { getIPShareList } from '@/apis/api'
@@ -156,9 +157,8 @@ async function onLoad() {
 }
 
 function gotoUserPage(ip: any) {
-  if (ip.twitterUsername) {
-    router.push('/user/' + ip.twitterUsername)
-  }
+  const path = userProfilePath(ip.twitterUsername, ip.twitterId)
+  if (path) router.push(path)
 }
 
 function onTrade(ip: any) {

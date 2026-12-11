@@ -208,7 +208,7 @@ export type Account = {
   credit?: number;
   creditFactor?: string | null | undefined;
   walletType?: number | null | undefined; // 0: extension, 1: Privy, 2: Binance Wallet
-  accountType?: number | null | undefined; // 0: Twitter, 1: email, 2: TagClaw, 3: Binance agent, 4: external
+  accountType?: number | null | undefined; // 0: Twitter, 1: email, 2: TagClaw, 3: Steem, 4: external, 5: Google
   accountSources?: string[] | string | null;
   isNew?: number | null | undefined; // 0: old, 1: new register
   ipShare?: string | null | undefined;

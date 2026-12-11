@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import { searchCommunity, getTweetById, getUserTweets, getTweetBySpaceId, searchMindShareByUsername } from "@/apis/api";
 import { type Community, type MindShare, type Tweet } from '@/types';
 import debounce from 'lodash.debounce'
@@ -95,9 +96,10 @@ function gotoTweet(tweet: Tweet) {
   router.push(`/post-detail/${tweet.tweetId}`)
 }
 
-function gotoProfile(username: string) {
+function gotoProfile(user: MindShare) {
   emit('onClose')
-  router.push(`/user/${username}`)
+  const path = userProfilePath(user.twitterUsername, user.twitterId)
+  if (path) router.push(path)
 }
 
 </script>
@@ -164,7 +166,7 @@ function gotoProfile(username: string) {
             <div class="flex gap-2 items-center px-3 py-3 hover:bg-grey-light border-b-[0.5px]"
                  v-for="(item, index) of mindShareList" :key="item.twitterName">
               <div class="min-w-[50px] web:min-w-[80px] text-sm hidden web:block">{{index+1}}</div>
-              <button @click="gotoProfile(item.twitterUsername)" class="w-1/2 flex gap-2 items-center">
+              <button @click="gotoProfile(item)" class="w-1/2 flex gap-2 items-center">
                 <div class="w-6 h-6 min-w-6 web:w-8 web:h-8 web:min-w-8 web:min-h-8 bg-grey-light rounded-lg overflow-hidden">
                   <img class="w-6 h-6 web:w-8 web:h-8 object-cover" :src="item.profile || defaultAvatar" alt="">
                 </div>

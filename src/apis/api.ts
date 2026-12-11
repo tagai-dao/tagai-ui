@@ -80,6 +80,11 @@ export const privyEmailLogin = async (accessToken: string, email: string) =>
     { headers: { Authorization: `Bearer ${accessToken}` } }
   )
 
+export const privyGoogleLogin = async (accessToken: string) =>
+  post(BACKEND_API_URL + '/auth/loginGoogle', {}, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  })
+
 export const twitterLogout = async (twitterId: string) =>
   get(BACKEND_API_URL + '/auth/logout', {twitterId})
 

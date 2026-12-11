@@ -37,9 +37,8 @@ const WrappedReactComponent = applyPureReactInVue(ReactApp);
 
 const handleReactLoginSuccess = async (accInfo: any) => {
   if (accStore.loggingOut) return
-  // Email completion can arrive after another login was started. It must never
-  // consume a Twitter-only Blinks return target.
-  if (Number(accInfo.accountType) === 1) clearBlinkLoginReturn()
+  // Only X logins may consume the Blinks return target.
+  if ([1, 5].includes(Number(accInfo.accountType))) clearBlinkLoginReturn()
   accStore.setAccount(accInfo)
   emitter.emit('login', true);
 
@@ -131,7 +130,8 @@ const setWallet = async () => {
       await privyStore.initWallet()
     } else if (accStore.getAccountInfo.walletType === 0 && !accStore.getAccountInfo.ethAddr) {
       await useAccount().bondEthAddress()
-    } else if (accStore.getAccountInfo.walletType === 1 && accStore.getAccountInfo.ethAddr?.toLowerCase() !== connectedAddr?.toLowerCase()) {
+    } else if (accStore.getAccountInfo.accountType !== 5 && accStore.getAccountInfo.walletType === 1 &&
+        accStore.getAccountInfo.ethAddr?.toLowerCase() !== connectedAddr?.toLowerCase()) {
       await useAccount().bondEthAddress();
     } else {
       await privyStore.initWallet()

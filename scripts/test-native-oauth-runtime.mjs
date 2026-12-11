@@ -34,6 +34,12 @@ test('Android arms interception before SDK init, keeping successful navigation a
   const f=reset(); await runNativeBrowserOAuth(async () => f.events.push('sdk-pkce'))
   assert.deepEqual(f.events,['prepare','sdk-pkce'])
 })
+test('iOS sends Google to the external browser and preserves the existing X flow', async () => {
+  const f=reset('ios')
+  await runNativeBrowserOAuth(async () => f.events.push('google-sdk'), 'google')
+  await runNativeBrowserOAuth(async () => f.events.push('twitter-sdk'), 'twitter')
+  assert.deepEqual(f.events, ['prepare', 'google-sdk', 'twitter-sdk'])
+})
 test('SDK init failure cancels native interception and preserves the error', async () => {
   const f=reset(); const error=new Error('SDK init failed')
   await assert.rejects(runNativeBrowserOAuth(async () => {throw error}), value => value === error)

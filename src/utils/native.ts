@@ -78,15 +78,14 @@ export async function initNativeApp(router: Router) {
   })
 }
 
-export async function runNativeBrowserOAuth(startOAuth: () => Promise<void>) {
-  if (Capacitor.getPlatform() !== 'android') {
+export async function runNativeBrowserOAuth(startOAuth: () => Promise<void>, provider = 'twitter') {
+  const platform = Capacitor.getPlatform()
+  if (platform !== 'android' && !(platform === 'ios' && provider === 'google')) {
     await startOAuth()
     return
   }
 
-  // Location.assign is an own, non-configurable browser property. A prototype
-  // monkeypatch cannot intercept it. Intercept the actual WebView navigation
-  // natively instead, after Privy stores its PKCE verifier in this WebView.
+  // Intercept the WebView navigation after Privy stores its PKCE verifier.
   await NativeOAuth.prepare()
   try {
     await startOAuth()

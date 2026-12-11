@@ -29,11 +29,15 @@ await build({
       'react/jsx-runtime': 'export const jsx = () => null; export const Fragment = null;',
       '@privy-io/react-auth': `export const usePrivy = () => globalThis.logoutFixture.sdk;
         export const useWallets = () => ({ready:true,wallets:globalThis.logoutFixture.wallets});
-        export const useCreateWallet = () => ({createWallet:async()=>{throw Error('Unexpected creation')}});
+        export const useCreateWallet = () => ({createWallet:async options => {
+          if (!globalThis.logoutFixture.createWallet) throw Error('Unexpected creation');
+          return globalThis.logoutFixture.createWallet(options);
+        }});
         export const useLoginWithOAuth = () => ({state:{status:'initial'}});
         export const useOAuthTokens = options => {globalThis.logoutFixture.oauth=options.onOAuthTokenGrant;return {};};`,
       '../apis/api.ts': `export const privyLogin = (...args) => globalThis.logoutFixture.login(...args);
-        export const bondEthByPrivyAccToken = async () => {};`,
+        export const privyGoogleLogin = () => {throw Error('Unexpected Google login')};
+        export const bondEthByPrivyAccToken = async (...args) => globalThis.logoutFixture.bindWallet?.(...args);`,
       '@/apis/api.ts': 'export {bondEthByPrivyAccToken} from "../apis/api.ts";',
     };
     b.onResolve({ filter: /^(vue|pinia)$/ }, a => ({ path: require.resolve(a.path), external: true }));
@@ -183,7 +187,7 @@ test('late OAuth backend response cannot publish authSuccess after logout', asyn
   try {
     logoutFixture.login = () => response.promise;
     emitter.on('authSuccess', value => successes.push(value));
-    const login = logoutFixture.oauth({ oAuthTokens: { accessToken: 'a', refreshToken: 'b' } });
+    const login = logoutFixture.oauth({ oAuthTokens: { provider: 'twitter', accessToken: 'a', refreshToken: 'b' } });
     await flush(); await f.privy.signOut(); response.resolve(account); await login;
     assert.deepEqual(successes, []);
     assert.equal(f.acc.getAccountInfo, null);
@@ -201,6 +205,32 @@ test('a new email login after logout can initialize its embedded wallet again', 
     assert.equal(f.acc.ethConnectState, EthWalletState.Connected);
     assert.equal(f.acc.ethConnectAddress, account.ethAddr);
     assert.equal(f.acc.getAccountInfo.twitterId, account.twitterId);
+  } finally { f.cleanup(); }
+});
+test('Google wallet setup uses a new embedded wallet when Privy returns an already assigned address', async () => {
+  const oldProvider = { request: async () => [account.ethAddr] };
+  const googleAddress = '0x456';
+  const googleProvider = { request: async () => [googleAddress] };
+  const wallet = (address, provider) => ({
+    type: 'ethereum', walletClientType: 'privy', address, getEthereumProvider: async () => provider,
+  });
+  const f = coordinator([wallet(account.ethAddr, oldProvider)]);
+  const googleAccount = { twitterId: 'google-user', accountType: 5, walletType: 1, ethAddr: null,
+    walletSetup: { createAdditional: true } };
+  try {
+    f.acc.setAccount(googleAccount);
+    logoutFixture.createWallet = async (options) => {
+      assert.deepEqual(options, { createAdditional: true });
+      logoutFixture.wallets.push(wallet(googleAddress, googleProvider));
+      return { address: googleAddress };
+    };
+    const bindings = [];
+    logoutFixture.bindWallet = (...args) => bindings.push(args);
+    emitter.emit('privyWalletBindingRequested', { identity: googleAccount.twitterId, accountType: 5, userInfo: googleAccount });
+    f.render(); await flush();
+    assert.deepEqual(bindings, [[googleAccount.twitterId, googleAddress, 'token']]);
+    assert.equal(f.acc.getAccountInfo.ethAddr, googleAddress);
+    assert.equal(f.acc.getAccountInfo.walletType, 1);
   } finally { f.cleanup(); }
 });
 test('both Vue logout controls await the shared sign-out before navigation', async () => {

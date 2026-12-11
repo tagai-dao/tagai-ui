@@ -72,21 +72,19 @@ const ensureWalletReady = async () => {
     return
   }
 
-  // Recover email accounts created by an older client that authenticated
-  // successfully but lost the asynchronous Privy wallet-binding task when the
-  // login modal closed. This keeps them on the embedded-wallet path instead of
-  // asking them to bind an unrelated external address.
+  // Resume verified Privy binding if wallet setup did not finish at login.
+  const account = accStore.getAccountInfo
   if (
-    accStore.getAccountInfo?.accountType === 1 &&
-    accStore.getAccountInfo?.twitterId &&
-    !privyRepairRequested
+    account?.twitterId && (account.accountType === 1 || account.accountType === 5)
   ) {
-    privyRepairRequested = true
-    emitter.emit('privyWalletBindingRequested', {
-      identity: accStore.getAccountInfo.twitterId,
-      accountType: 1,
-      userInfo: accStore.getAccountInfo,
-    })
+    if (!privyRepairRequested && !privyStore.walletBinding) {
+      privyRepairRequested = true
+      emitter.emit('privyWalletBindingRequested', {
+        identity: account.twitterId,
+        accountType: account.accountType,
+        userInfo: account,
+      })
+    }
     return
   }
 
@@ -137,7 +135,8 @@ watch(
         <div class="flex items-center flex-wrap gap-4 cursor-pointer" @click="onCopy(useAccountStore().getAccountInfo?.ethAddr ?? '')">
             <span>{{ chainName }} {{ $t('address') }}: {{ formatAddress(useAccountStore().getAccountInfo?.ethAddr ?? '') }}</span>
         </div>
-        <ReactWallet v-if="accStore.getAccountInfo?.walletType == 1 && accStore.ethConnectState === EthWalletState.Connected" />
+        <ReactWallet v-if="accStore.getAccountInfo?.walletType == 1 && accStore.ethConnectState === EthWalletState.Connected"
+          :address="accStore.getAccountInfo.ethAddr" />
       </div>
       <div class="pl-12 flex justify-start items-center mt-2 gap-1">
         {{ $t('balance') }}:

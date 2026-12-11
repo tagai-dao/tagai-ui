@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import { ref, onMounted, computed } from "vue";
 import { getIPShareHoldingList } from '@/apis/api'
 import { useAccountStore, useIpshareData } from "@/stores/web3";
@@ -142,9 +143,8 @@ async function onLoad() {
 }
 
 function gotoUserPage(ip: any) {
-  if (ip.twitterUsername) {
-    router.push('/user/' + ip.twitterUsername)
-  }
+  const path = userProfilePath(ip.twitterUsername, ip.twitterId)
+  if (path) router.push(path)
 }
 
 function onTrade(ip: any) {

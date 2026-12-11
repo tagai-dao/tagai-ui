@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class OAuthNavigationPolicyTest {
     @Test public void authorizesOnlyTrustedHttpsDestinations() {
-        for (String host : new String[]{"auth.privy.io", "privy.io", "twitter.com", "api.twitter.com", "x.com", "api.x.com"}) {
+        for (String host : new String[]{"auth.privy.io", "privy.io", "twitter.com", "api.twitter.com", "x.com", "api.x.com", "accounts.google.com"}) {
             assertTrue(OAuthNavigationPolicy.isAuthorizationUrl("https://" + host + "/oauth/authorize?state=test"));
         }
         for (String value : new String[]{"https://tagai.fun", "http://twitter.com/oauth", "https://twitter.com.evil.example/oauth",

@@ -8,6 +8,7 @@ import { useRouter } from 'vue-router';
 import { useCommunityStore } from "@/stores/community";
 import { useStateStore } from "@/stores/common";
 import { useChainStore } from '@/stores/chain'
+import { isGoogleAccountId, userProfilePath } from '@/utils/userProfile'
 
 const router = useRouter()
 const comStore = useCommunityStore()
@@ -100,6 +101,7 @@ const creditFactors = computed((): number[] => {
 
 const { onCopy } = useTools()
 const showTwitterLink = computed(() => Number(props.accountType) === 0
+  && !isGoogleAccountId(props.twitterId)
   && Number(props.walletType) !== 2
   && /^[a-z0-9_]{1,15}$/i.test(props.username || ''))
 
@@ -111,7 +113,8 @@ function gotoTwitter() {
 }
 
 function gotoUser() {
-    router.push('/user/' + props.username)
+    const path = userProfilePath(props.username, props.twitterId)
+    if (path) router.push(path)
 }
 
 onMounted(() => {

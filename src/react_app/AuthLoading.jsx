@@ -1,15 +1,19 @@
 import {useLoginWithOAuth, useOAuthTokens, useWallets, usePrivy, useCreateWallet} from "@privy-io/react-auth";
-import {privyLogin} from "../apis/api.ts";
+import {privyGoogleLogin, privyLogin} from "../apis/api.ts";
 import emitter from "../utils/emitter.ts";
 import {useEffect, useLayoutEffect, useRef, useState} from "react";
 import { bondEthByPrivyAccToken } from '@/apis/api.ts';
 import { useAccountStore } from "@/stores/web3";
 import {usePrivyStore} from "@/stores/privy";
-import {findConnectedEmbeddedWallet, ensureConnectedEmbeddedWallet} from './embeddedWallet.mjs';
+import {findConnectedEmbeddedWallet, ensureConnectedEmbeddedWallet, waitForConnectedEmbeddedWallet} from './embeddedWallet.mjs';
 
 /** PrivyProvider 已配置 createOnLogin: 'all-users'，嵌入式钱包由 SDK 创建；此处仅在后端仍需绑定时调用 bond API */
 export default function AuthLoading() {
-    const { state, loading, initOAuth } = useLoginWithOAuth();
+    const { state, loading } = useLoginWithOAuth({
+        onComplete: async ({loginMethod}) => {
+            if (loginMethod === 'google') await finishGoogleLogin();
+        },
+    });
     const {wallets, ready} = useWallets()
     const { getAccessToken, logout, ready: authReady } = usePrivy();
     const { createWallet } = useCreateWallet();
@@ -21,16 +25,43 @@ export default function AuthLoading() {
     const walletsRef = useRef(wallets);
     walletsRef.current = wallets;
 
-    /** Both login methods use this persistent wallet creation/binding coordinator. */
+    /** Keep wallet setup alive when the login modal closes or OAuth returns. */
     const [pendingWalletBinding, setPendingWalletBinding] = useState(null);
     const walletBindingInFlightRef = useRef(false);
 
-    const findEmbeddedEthWallet = () =>
-        findConnectedEmbeddedWallet(walletsRef.current);
+    const googleLoginInFlight = useRef(false);
+
+    async function finishGoogleLogin() {
+        const session = accStore.sessionVersion;
+        if (googleLoginInFlight.current || !accStore.isSessionCurrent(session)) return;
+        googleLoginInFlight.current = true;
+        try {
+            const token = await getAccessToken();
+            if (!accStore.isSessionCurrent(session)) return;
+            if (!token) throw new Error('Failed to get Privy access token');
+            const userInfo = await privyGoogleLogin(token);
+            if (!accStore.isSessionCurrent(session)) return;
+            if (!userInfo?.twitterId) throw new Error('Google sign-in returned no TagAI account');
+            privyStore.walletBinding = true;
+            setPendingWalletBinding({
+                identity: userInfo.twitterId,
+                accountType: 5,
+                userInfo,
+                session,
+            });
+            emitter.emit('authSuccess', userInfo);
+        } catch (error) {
+            if (!accStore.isSessionCurrent(session)) return;
+            if (!accStore.getAccountInfo) await logout().catch(() => {});
+            if (accStore.isSessionCurrent(session)) emitter.emit('authError', error);
+        } finally {
+            googleLoginInFlight.current = false;
+        }
+    }
 
     useEffect(() => {
         const handleWalletBindingRequest = (request) => {
-            if (accStore.loggingOut || !request?.identity || ![0, 1].includes(request.accountType)) return;
+            if (accStore.loggingOut || !request?.identity || ![0, 1, 5].includes(request.accountType)) return;
             privyStore.walletBinding = true;
             setPendingWalletBinding({ ...request, session: accStore.sessionVersion });
         };
@@ -55,9 +86,12 @@ export default function AuthLoading() {
         walletBindingInFlightRef.current = true;
         (async () => {
             try {
-                const wallet = await ensureConnectedEmbeddedWallet(
-                    () => walletsRef.current, createWallet,
-                );
+                const { identity, accountType, userInfo } = request;
+                const getWallets = () => walletsRef.current;
+                const isolatedWallet = accountType === 5 || Boolean(userInfo?.walletSetup);
+                const wallet = isolatedWallet
+                    ? await resolveAccountWallet(userInfo, getWallets, createWallet)
+                    : await ensureConnectedEmbeddedWallet(getWallets, createWallet);
 
                 if (!isCurrent()) return;
                 if (!wallet?.address) {
@@ -66,10 +100,12 @@ export default function AuthLoading() {
 
                 const provider = await wallet.getEthereumProvider();
                 if (!isCurrent()) return;
-                privyStore.ethersProvider = provider;
-                emitter.emit('walletProvider', provider);
+                const publishProvider = () => {
+                    privyStore.ethersProvider = provider;
+                    emitter.emit('walletProvider', provider);
+                };
+                if (!isolatedWallet) publishProvider();
 
-                const { identity, accountType, userInfo } = pendingWalletBinding;
                 const backendAddr = userInfo?.ethAddr
                     ? String(userInfo.ethAddr).toLowerCase()
                     : '';
@@ -103,6 +139,7 @@ export default function AuthLoading() {
                 }
 
                 if (!isCurrent()) return;
+                if (isolatedWallet) publishProvider();
                 accStore.setAccount({
                     ...accStore.getAccountInfo,
                     ethAddr: wallet.address,
@@ -155,7 +192,11 @@ export default function AuthLoading() {
                 console.log('wallets2', wallets)
                 // The binding coordinator owns provider setup while a login is pending.
                 if (pendingWalletBinding) return;
-                const wallet = findEmbeddedEthWallet()
+                const account = accStore.getAccountInfo;
+                const isolatedWallet = account.accountType === 5 || Boolean(account.walletSetup);
+                if (isolatedWallet && !account.ethAddr) return;
+                const wallet = findConnectedEmbeddedWallet(walletsRef.current,
+                    isolatedWallet ? account.ethAddr : undefined);
 
                 if (!wallet) {
                     return;
@@ -192,6 +233,7 @@ export default function AuthLoading() {
 
     const {reauthorize} = useOAuthTokens({
         onOAuthTokenGrant: async ({oAuthTokens, user}) => {
+            if (oAuthTokens.provider !== 'twitter') return;
             const session = accStore.sessionVersion;
             if (!accStore.isSessionCurrent(session)) return;
             try {
@@ -234,4 +276,16 @@ export default function AuthLoading() {
         }
     });
     return (<></>)
+}
+
+async function resolveAccountWallet(userInfo, getWallets, createWallet) {
+    const expectedAddress = userInfo?.ethAddr || userInfo?.walletSetup?.availableAddress;
+    if (expectedAddress) return waitForConnectedEmbeddedWallet(getWallets, expectedAddress);
+    if (!userInfo?.walletSetup?.createAdditional) {
+        return ensureConnectedEmbeddedWallet(getWallets, createWallet);
+    }
+
+    const wallet = await createWallet({ createAdditional: true });
+    if (!wallet?.address) throw new Error('Privy did not return the new wallet address');
+    return waitForConnectedEmbeddedWallet(getWallets, wallet.address);
 }

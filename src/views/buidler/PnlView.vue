@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { userProfilePath } from '@/utils/userProfile'
 import PageDataStatus from '@/components/common/PageDataStatus.vue'
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -83,7 +84,8 @@ function sourceLabel(source?: string | null) {
 }
 
 function openProfile(user: PnlUser) {
-  if (user.twitterUsername) router.push(`/user/${user.twitterUsername}`)
+  const path = userProfilePath(user.twitterUsername, user.twitterId)
+  if (path) router.push(path)
 }
 
 async function load(reset = false) {

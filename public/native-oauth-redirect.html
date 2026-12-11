@@ -24,10 +24,11 @@
     (function () {
       var params = new URLSearchParams(window.location.search);
       var keys = ['privy_oauth_code', 'privy_oauth_state', 'privy_oauth_provider'];
+      var provider = params.get('privy_oauth_provider');
       if (keys.some(function (key) { return params.getAll(key).length > 1; }) ||
-          !params.get('privy_oauth_state') || params.get('privy_oauth_provider') !== 'twitter' ||
+          !params.get('privy_oauth_state') || (provider !== 'twitter' && provider !== 'google') ||
           !params.get('privy_oauth_code')) {
-        document.getElementById('tip').textContent = 'Please return to TagAI and start Twitter login again.';
+        document.getElementById('tip').textContent = 'Please return to TagAI and start login again.';
         return;
       }
       var safe = new URLSearchParams();
