@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { studioCheckoutIdentity } from '@/utils/studioCheckoutIdentity'
 import { useRoute } from 'vue-router'
 import { parseUnits, isAddress } from 'viem'
 import AuthTwitter from '@/components/login/AuthTwitter.vue'
@@ -15,8 +16,50 @@ const recipient = '0xe28feb30a3d3fad8a980a52ee5455332935be44b'
 type Review = { id: string, from: string, amount: string, data: string }
 const review = ref<Review>(), busy = ref(false), message = ref('')
 watch([order, () => player.value?.ethAddr, () => accounts.sessionVersion, () => accounts.ethConnectAddress], () => { review.value = undefined })
+const studio = computed(() => route.path === '/bsc/studio-privy-checkout')
+const expected = computed(() => route.query.studioAccount)
+const verified = ref(''), checking = ref(false), retry = ref(0)
+const matches = computed(() => !studio.value || (!!verified.value && verified.value === expected.value))
+const mismatch = computed(() => studio.value && !!verified.value && !matches.value)
+
+watch([studio, expected, order, () => accounts.sessionVersion, () => player.value?.twitterId,
+  () => player.value?.accessToken, retry], async (_, __, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  verified.value = ''
+  review.value = undefined
+  message.value = ''
+  checking.value = false
+  if (!studio.value) return
+  if (typeof expected.value !== 'string' || !/^[1-9][0-9]{0,19}$/.test(expected.value) || !/^[0-9a-f]{32}$/.test(order.value)) {
+    message.value = '入口无效，请从 Studio 重新打开原单。'
+    return
+  }
+  const account = player.value
+  if (!account?.accessToken) return
+  checking.value = true
+  try {
+    const id = await studioCheckoutIdentity(account.twitterId, account.accessToken)
+    if (active) verified.value = id
+  } catch (error) {
+    if (active) message.value = error instanceof Error ? error.message : '账号核对失败'
+  } finally { if (active) checking.value = false }
+}, {immediate:true,flush:'sync'})
+
+function rememberOrder() {
+  if (studio.value) sessionStorage.setItem('login-redirect',route.fullPath)
+}
+async function switchAccount() {
+  try { await privy.signOut() }
+  catch { message.value = '暂时无法切换账号，请重试。' }
+}
+watch([matches, () => privy.checkoutWallet?.()?.address], ([same,address]) => {
+  if (studio.value && same && address && !review.value && !busy.value) void run(false)
+}, {flush:'post'})
+
 async function readReview(switchNetwork: boolean): Promise<Review> {
   const id = order.value, version = accounts.sessionVersion
+  if (!matches.value) throw Error('请使用 Studio 当前登录的 TagAI 账号。')
   const wallet = privy.checkoutWallet?.()
   if (!/^[0-9a-f]{32}$/.test(id)) throw Error('请从 TagClaw Studio 打开原支付单。')
   if (!wallet) throw Error('未找到与当前 TagAI 身份匹配的 Privy 内嵌钱包。请使用同一账号登录 Privy 后重试。')
@@ -33,7 +76,7 @@ async function readReview(switchNetwork: boolean): Promise<Review> {
   const chain = await provider.request({method:'eth_chainId'})
   const [from] = await provider.request({method:'eth_accounts'})
   if (Number(chain) !== 56 || !isAddress(from || '') || from.toLowerCase() !== wallet.address.toLowerCase() ||
-      accounts.sessionVersion !== version || privy.checkoutWallet?.()?.address.toLowerCase() !== wallet.address.toLowerCase() || order.value !== id) throw Error('付款钱包或网络与 TagAI 账号不匹配，请重新连接。')
+      !matches.value || accounts.sessionVersion !== version || privy.checkoutWallet?.()?.address.toLowerCase() !== wallet.address.toLowerCase() || order.value !== id) throw Error('付款钱包或网络与 TagAI 账号不匹配，请重新连接。')
   return { id, from, amount:row.amount, data:'0xa9059cbb' + recipient.slice(2).padStart(64,'0') + units.toString(16).padStart(64,'0') + id }
 }
 async function run(sign: boolean) {
@@ -59,6 +102,8 @@ async function run(sign: boolean) {
       const wallet = privy.checkoutWallet?.()
       if (!wallet || wallet.address.toLowerCase() !== fresh.from.toLowerCase()) throw Error('付款钱包已变化。')
       const provider = await wallet.getEthereumProvider()
+      if (!matches.value || privy.checkoutWallet?.()?.address.toLowerCase() !== fresh.from.toLowerCase() || fresh.id !== order.value)
+        throw Error('账号或订单已切换，请重新核对。')
       const tx = await provider.request({method:'eth_sendTransaction', params:[{from:fresh.from,to:token,data:fresh.data,value:'0x0',chainId:'0x38'}]})
       if (!/^0x[0-9a-f]{64}$/i.test(tx)) throw Error('请在钱包中核查交易记录。')
       localStorage.setItem(key,tx)
@@ -71,10 +116,19 @@ async function run(sign: boolean) {
 <template>
   <main class="mx-auto max-w-lg p-6 overflow-y-auto h-full">
     <h1 class="text-xl font-bold">社交互动分发 · 交易确认</h1>
-    <AuthTwitter v-if="!player?.accessToken" />
+    <div v-if="!player?.accessToken" @click.capture="rememberOrder">
+      <p v-if="studio">请使用与 TagClaw Studio 相同的 TagAI 账号登录。</p>
+      <AuthTwitter />
+    </div>
     <template v-else>
       <p class="my-4">TagAI 账号 · {{ player.twitterUsername || player.twitterName || player.twitterId }}</p>
-      <button v-if="!review" class="rounded-lg border px-4 py-2" :disabled="busy" @click="run(false)">连接 TagAI 钱包并核对订单</button>
+      <p v-if="checking" role="status">正在核对 Studio 登录账号…</p>
+      <template v-else-if="mismatch">
+        <p>当前浏览器账号与 Studio 登录账号不同，请切换后继续。</p>
+        <button class="rounded-lg border px-4 py-2" @click="switchAccount">切换 TagAI 账号</button>
+      </template>
+      <button v-else-if="!matches" class="rounded-lg border px-4 py-2" @click="retry++">重新核对账号</button>
+      <button v-else-if="!review" class="rounded-lg border px-4 py-2" :disabled="busy" @click="run(false)">连接 TagAI 钱包并核对订单</button>
       <template v-else>
         <dl class="space-y-2 mb-5">
           <dt>付款钱包 · Privy</dt><dd class="break-all font-mono">{{ review.from }}</dd>

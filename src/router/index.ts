@@ -59,6 +59,7 @@ const router = createRouter({
     },
     {
       path: '/:chain(bsc)/distribution-checkout',
+      alias: '/:chain(bsc)/studio-privy-checkout',
       component: () => import('@/views/DistributionCheckout.vue'),
       meta: { tabBar: false, topBar: false },
     },
