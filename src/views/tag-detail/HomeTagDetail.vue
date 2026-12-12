@@ -238,7 +238,7 @@ const onTweetType =  async (type: CurationType) => {
       return;
     }
     curationType.value = type;
-    tweetTypeRef.value.hide()
+    tweetTypeRef.value?.hide()
     showModal.value = true
   } catch (e) {
     handleErrorTip(e)
@@ -346,6 +346,28 @@ async function checkTweet() {
     checkingTweet.value = false
   }
 }
+
+// Game poster shares use the same account checks and composers as the community buttons.
+const gameShareText = ref('')
+let openedGameShare = ''
+watch(() => [route.fullPath, comStore.currentSelectedCommunity?.tick, accStore.getAccountInfo?.twitterId,
+  accStore.getAccountInfo?.ethAddr, accStore.ipshare?.ethAddr] as const, async () => {
+  const { gameShare, game } = route.query
+  if (!route.path.startsWith('/bsc/') || typeof game !== 'string' ||
+      !/^https:\/\/play\.tagclaw\.com\/[a-z0-9_-]{1,40}\/[a-f0-9]{10}$/.test(game) ||
+      (gameShare !== 'interaction' && gameShare !== 'trade')) {
+    openedGameShare = ''
+    gameShareText.value = ''
+    return
+  }
+  if (String(route.params.id).toLowerCase() !== comStore.currentSelectedCommunity?.tick?.toLowerCase() ||
+      openedGameShare === route.fullPath || checkingTweet.value) return
+  gameShareText.value = game
+  if (gameShare === 'trade') await checkTweet()
+  else await onTweetType(CurationType.TWEET)
+  if (showModal.value) openedGameShare = route.fullPath
+}, { immediate: true, flush: 'post' })
+watch(showModal, visible => { if (!visible) gameShareText.value = '' })
 
 async function refreshCommunityDetail() {
   const tick = route.params.id
@@ -757,9 +779,9 @@ onBeforeRouteLeave((to, from, next) => {
                modal-class="overlay-white"
                class="max-w-[500px] rounded-[20px]"
                width="90%" :show-close="false" align-center destroy-on-close>
-      <CreateBlinkModal @close="showModal = false" v-if="curationType == CurationType.BLINK" />
+      <CreateBlinkModal :default-text="gameShareText" @close="showModal = false" v-if="curationType == CurationType.BLINK" />
       <CreateTipCurateModal @close="showModal = false" v-if="curationType == CurationType.TIP_CURATE" />
-      <CreateTweetModal @close="showModal = false" v-if="curationType == CurationType.TWEET" />
+      <CreateTweetModal :default-text="gameShareText" @close="showModal = false" v-if="curationType == CurationType.TWEET" />
       <CreateSpaceModal @close="showModal = false" v-if="curationType == CurationType.SPACE" />
   </el-dialog>
 </template>

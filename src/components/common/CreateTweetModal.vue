@@ -70,6 +70,7 @@ const onPostTweet = async () => {
 }
 
 const props = defineProps({
+  defaultText: String,
   defaultTick: {type: Boolean, default: true, required: false}
 })
 const tagOptions = ref<string[]>([])
@@ -95,6 +96,10 @@ const onSelectTag = (tag: string) => {
 }
 
 onMounted(async () => {
+  if (props.defaultText && contentRef.value) {
+    contentRef.value.textContent = props.defaultText
+    contentInput({ target: contentRef.value })
+  }
   if (props.defaultTick) {
     selectedTag.value = comStore.currentSelectedCommunity!.tick
   }

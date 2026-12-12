@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {useCreateTweet} from "@/composables/useCreateTweet";
 import { EmojiPicker } from 'vue3-twemoji-picker-final'
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { OperateType, useTweet } from "@/composables/useTweet";
 import { handleErrorTip, notify } from "@/utils/notify";
 import { useCommunityStore } from "@/stores/community";
@@ -105,6 +105,13 @@ const onPostTweet = async () => {
     tweetLoading.value = false
   }
 }
+const props = defineProps<{ defaultText?: string }>()
+onMounted(() => {
+  if (props.defaultText && contentRef.value) {
+    contentRef.value.textContent = props.defaultText
+    contentInput({ target: contentRef.value })
+  }
+})
 </script>
 
 <template>
