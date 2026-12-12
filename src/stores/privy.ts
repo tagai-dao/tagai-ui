@@ -15,6 +15,9 @@ export const usePrivyStore = defineStore("privy", () => {
   const currentChain = ref<Chain>(customBsc);
   const walletBinding = ref(false);
 
+  type CheckoutWallet = { address: string, getEthereumProvider: () => Promise<any> }
+  const checkoutWallet = ref<(() => CheckoutWallet | undefined) | null>(null)
+
   async function logout() {
     viemWalletClient.value = null;
     ethersProvider.value = null;
@@ -154,6 +157,7 @@ export const usePrivyStore = defineStore("privy", () => {
     ethersProvider: Ref<any>;
     currentChain: Ref<Chain>;
     walletBinding: Ref<boolean>;
+    checkoutWallet: typeof checkoutWallet;
     sdkReady: Ref<boolean>;
     initWallet: () => Promise<void>;
     logout: () => Promise<void>;
@@ -167,6 +171,7 @@ export const usePrivyStore = defineStore("privy", () => {
     viemWalletClient,
     ethersProvider,
     currentChain,
+    checkoutWallet,
     walletBinding,
     initWallet,
     logout,

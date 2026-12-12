@@ -58,6 +58,11 @@ const router = createRouter({
       meta: { tabBar: false, topBar: false },
     },
     {
+      path: '/:chain(bsc)/distribution-checkout',
+      component: () => import('@/views/DistributionCheckout.vue'),
+      meta: { tabBar: false, topBar: false },
+    },
+    {
       path: '/:chain(bsc)/pokemon/nft-checkout',
       component: () => import('@/views/PokemonNftCheckout.vue'),
       meta: { tabBar: false, topBar: false },
