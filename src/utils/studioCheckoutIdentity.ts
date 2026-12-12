@@ -14,6 +14,8 @@ export async function studioCheckoutIdentity(twitterId: string, accessToken: str
   if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) throw Error('未收到有效的账号验证码。')
   const identity = await fetch('/api/studio-checkout-identity',{method:'POST', redirect:'error',
     signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({code,verifier})})
-  if (!identity.ok) throw Error('暂时无法核对 Studio 账号，请重试。')
-  return (await identity.json()).id
+  const result = await identity.json().catch(() => null)
+  if (!identity.ok) throw Error(result?.error || '暂时无法核对 Studio 账号，请重试。')
+  if (typeof result?.id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(result.id)) throw Error('账号验证响应无效，请重试。')
+  return result.id
 }
