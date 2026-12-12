@@ -15,13 +15,31 @@ export default function AuthLoading() {
         },
     });
     const {wallets, ready} = useWallets()
-    const { getAccessToken, logout, ready: authReady } = usePrivy();
+    const { getAccessToken, logout, user, authenticated, ready: authReady } = usePrivy();
     const { createWallet } = useCreateWallet();
     const accStore = useAccountStore();
     const privyStore = usePrivyStore();
     useLayoutEffect(() => {
         if (authReady) return privyStore.registerLogout(logout);
     }, [authReady, logout]);
+    useLayoutEffect(() => {
+        privyStore.checkoutWallet = () => {
+            const account = accStore.getAccountInfo;
+            if (!authenticated || !ready || !account?.accessToken) return;
+            if (account.walletType === 1 && account.ethAddr) {
+                return findConnectedEmbeddedWallet(wallets, account.ethAddr);
+            }
+            // External-wallet accounts can also have a separate Privy wallet under
+            // the same X identity. Never replace their default payment address.
+            if (!account.twitterId || !user?.linkedAccounts?.some(a =>
+                a.type === 'twitter_oauth' && String(a.subject) === String(account.twitterId))) return;
+            const embedded = wallets.filter(w => findConnectedEmbeddedWallet([w]) &&
+                user.linkedAccounts.some(a => a.type === 'wallet' && a.walletClientType === 'privy' &&
+                    a.address?.toLowerCase() === w.address.toLowerCase()));
+            if (embedded.length === 1) return embedded[0];
+        };
+        return () => { privyStore.checkoutWallet = null; };
+    }, [authenticated, ready, user, wallets]);
     const walletsRef = useRef(wallets);
     walletsRef.current = wallets;
 

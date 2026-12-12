@@ -16,9 +16,11 @@ type Review = { id: string, from: string, amount: string, data: string }
 const review = ref<Review>(), busy = ref(false), message = ref('')
 watch([order, () => player.value?.ethAddr, () => accounts.sessionVersion, () => accounts.ethConnectAddress], () => { review.value = undefined })
 async function readReview(switchNetwork: boolean): Promise<Review> {
-  const id = order.value, account = player.value, provider = privy.ethersProvider, version = accounts.sessionVersion
+  const id = order.value, version = accounts.sessionVersion
+  const wallet = privy.checkoutWallet?.()
   if (!/^[0-9a-f]{32}$/.test(id)) throw Error('请从 TagClaw Studio 打开原支付单。')
-  if (!account?.accessToken || account.walletType !== 1 || !provider) throw Error('请连接当前 TagAI 账号的 Privy 钱包，再点击核对。')
+  if (!wallet) throw Error('未找到与当前 TagAI 身份匹配的 Privy 内嵌钱包。请使用同一账号登录 Privy 后重试。')
+  const provider = await wallet.getEthereumProvider()
   const response = await fetch(url.value + '?format=json', {cache:'no-store', credentials:'omit', referrerPolicy:'no-referrer'})
   if (!response.ok) throw Error('无法读取原支付单，请返回 Studio 检查订单。')
   const row = await response.json()
@@ -27,11 +29,11 @@ async function readReview(switchNetwork: boolean): Promise<Review> {
       typeof row.amount !== 'string' || !/^\d{1,24}(?:\.\d{1,18})?$/.test(row.amount)) throw Error('订单信息核验失败。')
   const units = parseUnits(row.amount, 18)
   if (units <= 0n) throw Error('金额无效。')
-  if (switchNetwork && Number(await provider.request({method:'eth_chainId'})) !== 56) await privy.switchChain(56)
+  if (switchNetwork && Number(await provider.request({method:'eth_chainId'})) !== 56) await provider.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x38'}]})
   const chain = await provider.request({method:'eth_chainId'})
   const [from] = await provider.request({method:'eth_accounts'})
-  if (Number(chain) !== 56 || !isAddress(from || '') || from.toLowerCase() !== account.ethAddr?.toLowerCase() ||
-      accounts.sessionVersion !== version || privy.ethersProvider !== provider || order.value !== id) throw Error('付款钱包或网络与 TagAI 账号不匹配，请重新连接。')
+  if (Number(chain) !== 56 || !isAddress(from || '') || from.toLowerCase() !== wallet.address.toLowerCase() ||
+      accounts.sessionVersion !== version || privy.checkoutWallet?.()?.address.toLowerCase() !== wallet.address.toLowerCase() || order.value !== id) throw Error('付款钱包或网络与 TagAI 账号不匹配，请重新连接。')
   return { id, from, amount:row.amount, data:'0xa9059cbb' + recipient.slice(2).padStart(64,'0') + units.toString(16).padStart(64,'0') + id }
 }
 async function run(sign: boolean) {
@@ -54,7 +56,10 @@ async function run(sign: boolean) {
       if (hash) { receipt(hash); return }
       const fresh = await readReview(false)
       if (JSON.stringify(next) !== JSON.stringify(fresh)) throw Error('请重新核对订单。')
-      const tx = await privy.ethersProvider.request({method:'eth_sendTransaction', params:[{from:fresh.from,to:token,data:fresh.data,value:'0x0',chainId:'0x38'}]})
+      const wallet = privy.checkoutWallet?.()
+      if (!wallet || wallet.address.toLowerCase() !== fresh.from.toLowerCase()) throw Error('付款钱包已变化。')
+      const provider = await wallet.getEthereumProvider()
+      const tx = await provider.request({method:'eth_sendTransaction', params:[{from:fresh.from,to:token,data:fresh.data,value:'0x0',chainId:'0x38'}]})
       if (!/^0x[0-9a-f]{64}$/i.test(tx)) throw Error('请在钱包中核查交易记录。')
       localStorage.setItem(key,tx)
       receipt(tx)
