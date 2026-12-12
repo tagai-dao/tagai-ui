@@ -66,7 +66,7 @@ export default defineConfig( (): any => {
           globPatterns: ['**/*.{react_vue_utils,css,html}']
         },
         injectManifest: {
-          globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html'],
+          globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html', 'assets/distribution-pay.html'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024
         },
         includeAssets: ['favicon.ico'],
@@ -121,7 +121,7 @@ export default defineConfig( (): any => {
       extensions: ['.js', '.jsx', '.ts', '.tsx', '.json', '.vue', '.mjs']
     },
     build: {
-      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html")}},
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html")}},
       target: "es2022",
       commonjsOptions: {
         transformMixedEsModules: true,
@@ -142,7 +142,7 @@ export default defineConfig( (): any => {
       },
     },
     esbuild: {
-      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html")}},
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html")}},
       target: "es2022"
     },
     optimizeDeps:{
