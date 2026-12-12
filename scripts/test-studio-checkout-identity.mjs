@@ -12,6 +12,7 @@ test('only the verified account ID leaves the exchange after revocation', async 
   const calls = []
   t.mock.method(globalThis,'fetch',async (url,init) => {
     calls.push(url)
+    assert.equal(init.redirect, "manual")
     if (url.endsWith('/exchange')) {
       assert.deepEqual(JSON.parse(init.body),proof)
       return Response.json({data:{token,account:{id:'17'}}})
@@ -27,4 +28,14 @@ test('only the verified account ID leaves the exchange after revocation', async 
   assert.equal(result.status,200)
   assert.deepEqual(await result.json(),{id:'17'})
   assert.equal(calls.length,2)
+})
+
+test('identity verification rejects redirects and reports an expired code', async t => {
+ for (const status of [302,401]) {
+  t.mock.method(globalThis,'fetch',async () => new Response(null,{status,headers:{Location:'https://other.example'}}))
+  const result=await onRequestPost({request:request(proof)})
+  assert.equal(result.status,status===401 ? 401 : 503)
+  assert.equal(typeof (await result.json()).error,'string')
+  t.mock.restoreAll()
+ }
 })

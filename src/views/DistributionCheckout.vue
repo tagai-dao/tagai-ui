@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { studioPaymentReturn } from '@/utils/studioPaymentReturn'
 import { computed, ref, watch } from 'vue'
 import { studioCheckoutIdentity } from '@/utils/studioCheckoutIdentity'
 import { useRoute } from 'vue-router'
@@ -47,8 +48,12 @@ watch([studio, expected, order, () => accounts.sessionVersion, () => player.valu
 }, {immediate:true,flush:'sync'})
 
 function rememberOrder() {
-  if (studio.value) sessionStorage.setItem('login-redirect',route.fullPath)
+  const target = studioPaymentReturn(route.fullPath)
+  if (target) sessionStorage.setItem('login-redirect', target)
 }
+watch([studio, () => player.value?.accessToken], () => {
+  if (studio.value && !player.value?.accessToken) rememberOrder()
+}, {immediate:true})
 async function switchAccount() {
   try { await privy.signOut() }
   catch { message.value = '暂时无法切换账号，请重试。' }

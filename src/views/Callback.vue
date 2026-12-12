@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { studioPaymentReturn } from '@/utils/studioPaymentReturn'
 import { useAccountStore } from "@/stores/web3";
 import { onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -46,7 +47,7 @@ onMounted(() => {
     fallbackTimer = setTimeout(() => { takingLonger.value = true }, 45000)
   } else {
     finish()
-    const path = takeBlinkLoginReturn() || localStorage.getItem('current-route')
+    const path = studioPaymentReturn(sessionStorage.getItem('login-redirect')) || takeBlinkLoginReturn() || localStorage.getItem('current-route')
     localStorage.removeItem('current-route')
     router.replace(path ?? '/')
   }

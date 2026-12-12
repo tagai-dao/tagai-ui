@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { studioPaymentReturn } from '@/utils/studioPaymentReturn'
 import Layout from "@/layout/Layout.vue";
 import {useRoute, useRouter} from "vue-router";
 import { useStateStore, useModalStore } from "./stores/common";
@@ -23,7 +24,7 @@ import type { Community } from "./types";
 import { startV13RegistrationSync } from '@/utils/v13/registration-sync';
 import { isDesktopLoginPath } from '@/utils/desktopLogin'
 function loginOnly() {
-  return route.name === 'desktop-login' || (route.name === 'privy-callback' && isDesktopLoginPath(sessionStorage.getItem('login-redirect')))
+  return !!studioPaymentReturn(route.fullPath) || route.name === 'desktop-login' || (route.name === 'privy-callback' && (isDesktopLoginPath(sessionStorage.getItem('login-redirect')) || studioPaymentReturn(sessionStorage.getItem('login-redirect'))))
 }
 
 let stopRegistrationSync: (() => void) | undefined;
