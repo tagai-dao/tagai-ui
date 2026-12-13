@@ -14,6 +14,7 @@ import { VueQrcodeReader } from 'vue-qrcode-reader';
 import { initTheme } from '@/composables/useTheme'
 import { initNativeApp } from '@/utils/native'
 
+import { isDesktopLoginPath } from '@/utils/desktopLogin'
 import { prepareLoginStorage } from '@/utils/publicSnapshot'
 if (/^\/(?:pokemon-login\.html|(?:bsc|rh)\/pokemon)\/?$/.test(location.pathname) ||
     new URLSearchParams(location.search).has('privy_oauth_state')) {
@@ -43,7 +44,15 @@ app.use(VueQrcodeReader)
 // Register the native return listener before Privy mounts (including cold starts).
 initNativeApp(router).catch(() => {
     console.error('Failed to initialize native app handlers')
-}).finally(() => app.mount('#app'))
+}).finally(async () => {
+    // Finish the root -> /bsc/callback redirect before Privy consumes the
+    // single-use query. A late router navigation can restore a spent code.
+    if (new URLSearchParams(location.search).has('privy_oauth_state') &&
+        isDesktopLoginPath(sessionStorage.getItem('login-redirect'))) {
+        await router.isReady().catch(() => {})
+    }
+    app.mount('#app')
+})
 
 void import('@/utils/androidUpdates').then(({ initAndroidUpdates }) => initAndroidUpdates())
     .catch(error => console.warn('Update checker initialization failed:', error))

@@ -1,3 +1,4 @@
+import {isDesktopLoginPath} from '../utils/desktopLogin';
 import {useLoginWithOAuth, useOAuthTokens, useWallets, usePrivy, useCreateWallet} from "@privy-io/react-auth";
 import {privyGoogleLogin, privyLogin} from "../apis/api.ts";
 import emitter from "../utils/emitter.ts";
@@ -9,11 +10,36 @@ import {findConnectedEmbeddedWallet, ensureConnectedEmbeddedWallet, waitForConne
 
 /** PrivyProvider 已配置 createOnLogin: 'all-users'，嵌入式钱包由 SDK 创建；此处仅在后端仍需绑定时调用 bond API */
 export default function AuthLoading() {
+    const twitterGrant = useRef(false);
+    const completionTimer = useRef(null);
+    useEffect(() => () => {
+        clearTimeout(completionTimer.current);
+        completionTimer.current = null;
+    }, []);
     const { state, loading } = useLoginWithOAuth({
         onComplete: async ({loginMethod}) => {
             if (loginMethod === 'google') await finishGoogleLogin();
+            // Login and X token delivery are separate SDK callbacks. Give the
+            // grant time to arrive before offering a fresh Studio sign-in.
+            if (loginMethod !== 'twitter') return;
+            watchDesktopGrant();
         },
     });
+    function watchDesktopGrant() {
+        if (twitterGrant.current || completionTimer.current ||
+            !isDesktopLoginPath(sessionStorage.getItem('login-redirect'))) return;
+        const session = accStore.sessionVersion;
+        completionTimer.current = setTimeout(() => {
+            if (!twitterGrant.current && accStore.isSessionCurrent(session) &&
+                isDesktopLoginPath(sessionStorage.getItem('login-redirect')) &&
+                !accStore.getAccountInfo?.accessToken)
+                emitter.emit('authError', 'X authorization did not return a token');
+        }, 8000);
+    }
+    useEffect(() => {
+        if (state.status === 'done' && new URLSearchParams(window.location.search).get('privy_oauth_provider') === 'twitter')
+            watchDesktopGrant();
+    }, [state.status]);
     const {wallets, ready} = useWallets()
     const { getAccessToken, logout, user, authenticated, ready: authReady } = usePrivy();
     const { createWallet } = useCreateWallet();
@@ -251,7 +277,9 @@ export default function AuthLoading() {
 
     const {reauthorize} = useOAuthTokens({
         onOAuthTokenGrant: async ({oAuthTokens, user}) => {
-            if (oAuthTokens.provider !== 'twitter') return;
+            if (oAuthTokens?.provider !== 'twitter') return;
+            clearTimeout(completionTimer.current);
+            twitterGrant.current = true;
             const session = accStore.sessionVersion;
             if (!accStore.isSessionCurrent(session)) return;
             try {
