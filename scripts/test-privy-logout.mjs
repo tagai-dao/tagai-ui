@@ -33,7 +33,7 @@ await build({
           if (!globalThis.logoutFixture.createWallet) throw Error('Unexpected creation');
           return globalThis.logoutFixture.createWallet(options);
         }});
-        export const useLoginWithOAuth = () => ({state:{status:'initial'}});
+        export const useLoginWithOAuth = options => {globalThis.logoutFixture.complete=options.onComplete;return {state:{status:'initial'}}};
         export const useOAuthTokens = options => {globalThis.logoutFixture.oauth=options.onOAuthTokenGrant;return {};};`,
       '../apis/api.ts': `export const privyLogin = (...args) => globalThis.logoutFixture.login(...args);
         export const privyGoogleLogin = () => {throw Error('Unexpected Google login')};
@@ -244,3 +244,26 @@ test('both Vue logout controls await the shared sign-out before navigation', asy
   }
 });
 after(async () => { delete globalThis.logoutFixture; await rm(dir, { recursive: true, force: true }); });
+
+test('Studio X completion with no grant offers retry, but a delayed grant cancels it', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  globalThis.sessionStorage = {getItem: key => key === 'login-redirect' ? '/bsc/account/login' : null};
+  try {
+    for (const grant of [false,true]) {
+      const f = coordinator(), errors = [], successes = [];
+      try {
+        f.acc.clear();
+        emitter.on('authError', error => errors.push(error));
+        emitter.on('authSuccess', result => successes.push(result));
+        logoutFixture.login = async () => ({twitterId:'12',walletType:0,ethAddr:'0x123'});
+        await logoutFixture.complete({loginMethod:'twitter'});
+        t.mock.timers.tick(1000);
+        assert.equal(errors.length,0);
+        if (grant) await logoutFixture.oauth({oAuthTokens:{provider:'twitter',accessToken:'fixture'}});
+        t.mock.timers.tick(8000);
+        assert.equal(errors.length,grant ? 0 : 1);
+        assert.equal(successes.length,grant ? 1 : 0);
+      } finally { f.cleanup(); }
+    }
+  } finally { delete globalThis.sessionStorage; }
+});

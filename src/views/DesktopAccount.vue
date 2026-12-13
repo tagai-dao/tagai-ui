@@ -155,7 +155,7 @@ async function approve() {
 <template>
   <main aria-label="TagAI 登录" class="mx-auto max-w-md p-6 overflow-y-auto h-full">
     <h1 class="text-xl font-bold">登录 TagAI 主账号</h1>
-    <AuthTwitter v-if="!player?.accessToken" />
+    <AuthTwitter v-if="!player?.accessToken" desktop />
     <template v-else-if="browserAttempt">
       <p>将使用 {{ player.twitterName || player.twitterId }} 登录 TagClaw Studio。</p>
       <button type="button" class="mt-4 rounded-lg border px-4 py-2"

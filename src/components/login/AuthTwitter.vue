@@ -3,7 +3,7 @@ import {applyPureReactInVue} from "veaury";
 import LoginWithOAuth from "@/react_app/LoginWithOAuth.jsx";
 import LoginWithEmail from "@/react_app/LoginWithEmail.jsx";
 
-defineProps<{ pokemon?: boolean }>();
+defineProps<{ pokemon?: boolean; desktop?: boolean }>();
 
 const ReactLoginWithOAuth = applyPureReactInVue(LoginWithOAuth);
 const ReactLoginWithEmail = applyPureReactInVue(LoginWithEmail);
@@ -23,7 +23,7 @@ const ReactLoginWithEmail = applyPureReactInVue(LoginWithEmail);
           <!-- <el-checkbox :label="$t('loginView.authLikeTip')" v-model="authLike" />
           <el-checkbox :label="$t('loginView.authPostTip')" v-model="authPost" /> -->
         </div>
-        <ReactLoginWithOAuth :pokemon="pokemon"/>
+        <ReactLoginWithOAuth :pokemon="pokemon" :desktop="desktop"/>
         <ReactLoginWithOAuth v-if="!pokemon" provider="google" :label="$t('loginView.loginWithGoogle')"/>
         <div class="flex gap-3 items-center my-4 px-4">
           <div class="flex-1 h-[0.5px] bg-grey-light-hover"></div>

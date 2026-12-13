@@ -6,7 +6,7 @@ import {Capacitor, registerPlugin} from '@capacitor/core';
 import {usePrivyStore} from "@/stores/privy";
 import {clearBlinkLoginReturn, saveBlinkLoginReturn} from '@/utils/blinkLoginReturn.ts';
 
-export default function LoginWithOAuth({returnPath, provider = 'twitter', label = 'Log in with Twitter', compact = false, pokemon = false}) {
+export default function LoginWithOAuth({returnPath, provider = 'twitter', label = 'Log in with Twitter', compact = false, pokemon = false, desktop = false}) {
     const { state, loading, initOAuth } = useLoginWithOAuth();
     const { getAccessToken } = usePrivy();
     const privyStore = usePrivyStore();
@@ -70,8 +70,9 @@ export default function LoginWithOAuth({returnPath, provider = 'twitter', label 
             if (returnPath && !saveBlinkLoginReturn(returnPath)) {
                 throw new Error('Unable to save the Blinks return page. Allow site storage and try again.');
             }
-            // Start a separate Google sign-in even when Privy still has an active session.
-            if ((pokemon || provider === 'google') && await getAccessToken()) await privyStore.signOut();
+            // Studio may have no TagAI account while Privy still has a session.
+            // Start a fresh X flow on the user's explicit sign-in click.
+            if ((pokemon || desktop || provider === 'google') && await getAccessToken()) await privyStore.signOut();
             window.localStorage.setItem('lastLoginTime', '0');
             await runNativeBrowserOAuth(() => initOAuth({ provider }), provider);
         } catch (err) {

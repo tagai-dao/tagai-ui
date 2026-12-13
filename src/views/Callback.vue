@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import { studioPaymentReturn } from '@/utils/studioPaymentReturn'
+import { isDesktopLoginPath } from '@/utils/desktopLogin'
 import { useAccountStore } from "@/stores/web3";
 import { onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
-import { getWalletClient, signMessage } from "@/utils/wallets";
-import { bondEth } from "@/apis/api";
-import { BondEthMessage } from "@/config";
 import emitter from "@/utils/emitter";
 import { takeBlinkLoginReturn } from '@/utils/blinkLoginReturn'
 
@@ -16,6 +14,15 @@ let finished = false
 let fallbackTimer: ReturnType<typeof setTimeout> | null = null
 const takingLonger = ref(false)
 const pendingReturn = sessionStorage.getItem('login-redirect')
+const desktopReturn = pendingReturn && isDesktopLoginPath(pendingReturn) ? pendingReturn : null
+function resumeDesktopLogin() {
+  if (!desktopReturn) return
+  if (accStore.getAccountInfo?.accessToken) sessionStorage.removeItem('login-redirect')
+  else sessionStorage.setItem('desktop-login-retry', '1')
+  // Keep the browser attempt in sessionStorage. Never replay OAuth query parameters.
+  void router.replace(desktopReturn)
+}
+
 const gameReturn = pendingReturn && /^\/(bsc|rh)\/pokemon\?state=[0-9a-f-]{36}$/.test(pendingReturn) ? pendingReturn : null
 
 function retryGameLogin() {
@@ -42,11 +49,16 @@ onMounted(() => {
   if (hasOauthParams) {
     emitter.on('authSuccess', finish)
     emitter.on('authError', finish)
+    if (desktopReturn && accStore.getAccountInfo?.accessToken && accStore.getAccountInfo?.twitterId) {
+      resumeDesktopLogin()
+      return
+    }
     // A slow mobile connection is not a completed login. Do not erase the
     // OAuth params or silently send users home after twelve seconds.
     fallbackTimer = setTimeout(() => { takingLonger.value = true }, 45000)
   } else {
     finish()
+    if (desktopReturn) return resumeDesktopLogin()
     const path = studioPaymentReturn(sessionStorage.getItem('login-redirect')) || takeBlinkLoginReturn() || localStorage.getItem('current-route')
     localStorage.removeItem('current-route')
     router.replace(path ?? '/')
@@ -61,15 +73,24 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="w-full h-full flex justify-center items-center">
-    <img class="w-14 h-14 mr-3" src="~@/assets/loading.gif" alt="">
+    <img v-if="!desktopReturn || !takingLonger" class="w-14 h-14 mr-3" src="~@/assets/loading.gif" alt="">
     <div>
-      Waiting for login...
-      <p v-if="takingLonger" class="mt-2 text-sm">
-        Login is taking longer than expected. Check your connection; keep this page open to complete login.
-      </p>
-      <button v-if="takingLonger && gameReturn" type="button" class="mt-2 underline" @click="retryGameLogin">
-        返回游戏登录
-      </button>
+      <template v-if="desktopReturn">
+        <p role="status">{{ takingLonger ? '尚未收到登录结果' : '正在确认 TagAI 登录…' }}</p>
+        <template v-if="takingLonger">
+          <p class="mt-2 text-sm">可返回登录页重试。若 Studio 已提示超时，请从 Studio 重新发起登录。</p>
+          <button type="button" class="mt-3 underline" @click="resumeDesktopLogin">返回 TagClaw Studio 登录页</button>
+        </template>
+      </template>
+      <template v-else>
+        Waiting for login...
+        <p v-if="takingLonger" class="mt-2 text-sm">
+          Login is taking longer than expected. Check your connection; keep this page open to complete login.
+        </p>
+        <button v-if="takingLonger && gameReturn" type="button" class="mt-2 underline" @click="retryGameLogin">
+          返回游戏登录
+        </button>
+      </template>
     </div>
   </div>
 
