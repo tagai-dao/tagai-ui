@@ -36,7 +36,7 @@ export async function creationOptions(creator: string, chainId = 56, selectedVer
     return readCreationOptions(getReadOnlyClient(chainId), creator as Address, version as 14 | 18 | 19)
   }
 }
-export const creationFee = (o: CreationOptions, count: number) => BigInt(o.pumpFee)+BigInt(o.ipshareFee)+BigInt(o.communityFee)+BigInt(o.settingsFee)*BigInt(count)
+export { creationFee } from './creation-fees'
 export async function registerV13(form: { version?: number; chainId?: number; binanceWalletOnly?: boolean }) {
   const version = Number(form.version)
   const chainId = form.chainId ?? 56

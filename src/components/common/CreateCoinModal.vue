@@ -68,7 +68,7 @@ const customPoolError = ref('');
 type PoolValidationState = { status: 'checking' | 'supported' | 'unsupported'; error?: string }
 const poolValidation = ref<Record<string, PoolValidationState>>({});
 const createLoading = ref(false);
-const invalidTick = ['tiptag', 'tagai', 'deploy', 'no-tick-of-tiptag', 'no-tick-of-tagai', 'weth', 'wbnb', 'bnb', 'usdt', 'usdc', 'eth', 'btc', 'sol', 'iso', 'ixo']
+import { invalidTick } from '@/utils/creationTick'
 
 const formatFDV = (n: number) => {
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B'
