@@ -20,3 +20,5 @@ export function creationFeeExample(feeBps: number, creatorBps: number) {
   const allocation = creationFeeAllocation(creatorBps)
   return { fee, creator: fee * allocation.creator / 100, distributable: fee * (allocation.creator + allocation.holders) / 100 }
 }
+
+export const creationFee = (o: import('./creation').CreationOptions, count: number) => BigInt(o.pumpFee)+BigInt(o.ipshareFee)+BigInt(o.communityFee)+BigInt(o.settingsFee)*BigInt(count)
