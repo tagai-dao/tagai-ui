@@ -26,6 +26,6 @@ test('quote includes the gas-priced VRF fee at the same block as the pool and wa
         }
     }
     const quote=await readDrawQuote(client,wallet)
-    assert.deepEqual(quote,{gasPrice:50000000n,price:[base,fee,base+fee],minimum:25n,balance:100n})
+    assert.deepEqual(quote,{blockNumber:0x83b333en,gasPrice:50000000n,price:[base,fee,base+fee],minimum:25n,balance:100n})
     await assert.rejects(readDrawQuote({...client,getGasPrice:async()=>0n},wallet),/网络单价/)
 })

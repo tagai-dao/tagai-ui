@@ -27,5 +27,5 @@ export async function readDrawQuote(client, wallet) {
         if (!success) throw Error('合约报价暂不可用。')
         return decodeFunctionResult({abi,functionName:calls[i].functionName,data:returnData})
     })
-    return {price, minimum, balance, gasPrice}
+    return {price, minimum, balance, gasPrice,blockNumber}
 }
