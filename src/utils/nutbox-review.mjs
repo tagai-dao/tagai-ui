@@ -1,7 +1,14 @@
 import { address, transaction, simulate } from "./nutbox-protocol.mjs";
 export function parseReview(encoded) {
   if (!/^[a-zA-Z0-9_-]{1,60000}$/.test(encoded)) throw Error();
-  const draft = JSON.parse(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")));
+  const draft = JSON.parse(
+    new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(
+        atob(encoded.replace(/-/g, "+").replace(/_/g, "/")),
+        (c) => c.charCodeAt(0),
+      ),
+    ),
+  );
   const { v, chainId, accountId, from, owner, bridge, expires, pools } = draft;
   if (
     v !== 1 ||
@@ -22,7 +29,7 @@ export function parseReview(encoded) {
     throw Error();
   address(draft.community);
   address(draft.token);
-  transaction(draft, draft.operation, draft.ratios);
+  transaction(draft, draft.operation, draft.ratios, draft.identity);
   return draft;
 }
 export async function signReview({
