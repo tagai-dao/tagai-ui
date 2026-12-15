@@ -1,3 +1,4 @@
+import { factory, metadata, resolvePump } from "./identity-issue.mjs";
 // Shared with the TagAI review entry. No caller-supplied ABI, spender or calldata.
 import {
   multicall3Abi,
@@ -14,6 +15,7 @@ export const factories = {
   trade: "0x774a48ba391a1013ae43289ebdf871618822cd67",
 };
 export const titles = {
+  identity: "身份 NFT",
   interaction: "Social Interaction",
   trade: "Trade Curation",
 };
@@ -146,6 +148,11 @@ export async function snapshot(client, token) {
     if (allowed && !created && pools.length < 255) available.push(kind);
   }
   return {
+    hasIdentity: index.pools.some(
+      (p) =>
+        p.poolFactory?.toLowerCase() === factory ||
+        p.poolType === "INDEX_BROKER_NFT",
+    ),
     chainId: 56,
     token,
     community,
@@ -174,7 +181,28 @@ export function fingerprint({
     available,
   ]);
 }
-export function transaction(s, operation, ratios) {
+export function transaction(s, operation, ratios, identity) {
+  if (operation === "identity") {
+    if (
+      s.hasIdentity ||
+      !Array.isArray(ratios) ||
+      ratios.length !== s.pools.length + 1 ||
+      ratios.at(-1) !== 0 ||
+      s.pools.some((p, i) => p.ratio !== ratios[i])
+    )
+      throw Error("已有身份池或分配比例已变化，请重新核对");
+    const meta = metadata(identity);
+    return {
+      to: s.community,
+      value: BigInt(s.fee),
+      chainId: 56,
+      data: encodeFunctionData({
+        abi,
+        functionName: "adminAddPool",
+        args: [identity.name, ratios, factory, meta],
+      }),
+    };
+  }
   const add = operation !== "adjust";
   if (
     add &&
@@ -208,7 +236,12 @@ export async function simulate(client, draft) {
   const s = await snapshot(client, draft.token);
   if (s.owner !== draft.from || fingerprint(s) !== fingerprint(draft))
     throw Error("管理员、费用或矿池已变化，请重新检查");
-  const tx = transaction(s, draft.operation, draft.ratios);
+  if (
+    draft.operation === "identity" &&
+    (await resolvePump(client, s)) !== draft.identity?.pump
+  )
+    throw Error("代币发行来源发生变化");
+  const tx = transaction(s, draft.operation, draft.ratios, draft.identity);
   const params = { ...tx, account: s.owner, blockNumber: BigInt(s.block) };
   await client.call(params);
   const gas = await client.estimateGas(params);
@@ -223,7 +256,7 @@ export async function receipt(client, d, hash) {
   if (!/^0x[a-f0-9]{64}$/i.test(hash) || (await client.getChainId()) !== 56)
     throw Error("交易哈希或网络错误");
   const tx = await client.getTransaction({ hash });
-  const expected = transaction(d, d.operation, d.ratios);
+  const expected = transaction(d, d.operation, d.ratios, d.identity);
   if (
     address(tx.from) !== d.from ||
     address(tx.to) !== d.community ||

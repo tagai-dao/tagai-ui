@@ -164,6 +164,23 @@ function Review({ draft, encoded }) {
     <>
       <small>TagClaw Studio · BNB Smart Chain</small>
       <h1>Nutbox · {label}</h1>
+      {draft.operation === "identity" && (
+        <section>
+          <h2>
+            {draft.identity.name} · {draft.identity.symbol}
+          </h2>
+          <p>
+            上限 {draft.identity.maxSupply} 枚 · 每枚兑换 {draft.identity.ratio}{" "}
+            游戏代币 · 公开铸造价格 {draft.identity.nativePrice} BNB
+          </p>
+          <p>
+            使用协议默认渲染器和指数资产，资金进入回购池。普通兑换手续费
+            1%，指定 NFT 兑换
+            3%。不启用推荐奖励、重抽或额外挖矿激活费用。新池奖励占比 0%。
+          </p>
+          <p>发行来源 {draft.identity.pump}</p>
+        </section>
+      )}
       <dl>
         <dt>TagAI 账号</dt>
         <dd>{draft.accountId}</dd>
