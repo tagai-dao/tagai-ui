@@ -1,3 +1,5 @@
+import PlayerShop from "./PlayerShop.jsx";
+import { validateOrder } from "@/utils/playerShop.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -34,7 +36,7 @@ const phases = {
   reverted: "抽取交易已回滚",
   check: "当前钱包未持有，请到 Begbet 核对结算",
 };
-function Draw({ draft }) {
+function Draw({ draft, reply }) {
   const { from, contract } = draft;
   const key = orderKey(from);
   const { ready, authenticated } = usePrivy();
@@ -165,6 +167,13 @@ function Draw({ draft }) {
           }
           const result = await drawState(client, from, o.draw);
           setState(result);
+          if (o.contract === contract)
+            reply?.({
+              phase: result.phase,
+              collection: result.collection,
+              tokenId: result.tokenId,
+              hash: o.keep || o.draw,
+            });
         },
       );
     } catch (e) {
@@ -260,19 +269,22 @@ function Draw({ draft }) {
     </>
   );
 }
-export function mount(encoded) {
+export function mount(encoded, order, reply) {
   const target = document.getElementById("review");
   let draft;
   try {
-    draft = JSON.parse(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")));
+    if (order) draft = validateOrder(order);
+    else
+      draft = JSON.parse(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")));
     if (
-      !/^[1-9]\d{0,19}$/.test(draft.accountId) ||
-      ![draft.contract, draft.from].every(
-        (v) =>
-          typeof v === "string" &&
-          /^0x[a-f0-9]{40}$/.test(v) &&
-          !/^0x0{40}$/.test(v),
-      )
+      !order &&
+      (!/^[1-9]\d{0,19}$/.test(draft.accountId) ||
+        ![draft.contract, draft.from].every(
+          (v) =>
+            typeof v === "string" &&
+            /^0x[a-f0-9]{40}$/.test(v) &&
+            !/^0x0{40}$/.test(v),
+        ))
     )
       throw Error();
   } catch {
@@ -292,7 +304,11 @@ export function mount(encoded) {
         supportedChains: [customBsc],
       }}
     >
-      <Draw draft={draft} />
+      {order && order.kind !== "draw" ? (
+        <PlayerShop draft={draft} reply={reply} client={client} />
+      ) : (
+        <Draw draft={draft} reply={reply} />
+      )}
     </PrivyProvider>,
   );
 }
