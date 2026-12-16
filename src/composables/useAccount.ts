@@ -3,9 +3,9 @@ import { useAccountStore } from "@/stores/web3";
 import emptyProfile from '@/assets/icons/icon-default-avatar-v2.png'
 import { twitterRefreshAccessToken, getVPOP, needLogin,
     getNewMessageCount, getMessages as gm, readAllMessage,
-    bondEth
+    bondEth, requestWalletBinding
  } from '@/apis/api'
-import { BondEthMessage, MAX_OP, MAX_VP, OP_RECOVER_DAY, VP_RECOVER_DAY, WETH } from '@/config'
+import { MAX_OP, MAX_VP, OP_RECOVER_DAY, VP_RECOVER_DAY, WETH } from '@/config'
 import errCode from "@/errCode";
 import { formatDate } from '@/utils/helper'
 import { useModalStore, useStateStore } from "@/stores/common";
@@ -71,20 +71,22 @@ export const useAccount = () => {
               walletType: 1
             })
 
-            // bind ethAddr for new login user
-            const signature = await signMessage(BondEthMessage);
-            if (!accStore.isSessionCurrent(session)) return false;
-            if (!signature) {
-              throw new Error('Signature is null')
-            }
+            const address = accStore.ethConnectAddress;
+            const isCurrentWallet = () => accStore.isSessionCurrent(session) &&
+              accStore.getAccountInfo?.twitterId === accInfo.twitterId && accStore.ethConnectAddress === address;
+            const { nonce, message } = await requestWalletBinding(address, accInfo.twitterId);
+            if (!isCurrentWallet()) return false;
 
-            console.log('new bond address')
-            await bondEth(accStore.ethConnectAddress, accInfo.twitterId, signature, BondEthMessage)
-            if (!accStore.isSessionCurrent(session)) return false;
+            const signature = await signMessage(message);
+            if (!isCurrentWallet()) return false;
+            if (!signature) throw new Error('Wallet binding requires a signature');
+
+            await bondEth(address, accInfo.twitterId, signature, nonce);
+            if (!isCurrentWallet()) return false;
 
             accStore.setAccount({
               ...accInfo,
-              ethAddr: accStore.ethConnectAddress,
+              ethAddr: address,
               walletType: 1
             })
             return true

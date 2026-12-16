@@ -94,15 +94,6 @@ export const ThirdPartyMarketCapTicks = ['SPCXB'] as const
 export const usesThirdPartyMarketCap = (tick?: string | null) =>
   !!tick && (ThirdPartyMarketCapTicks as readonly string[]).includes(tick.toUpperCase())
 
-export const BondEthMessage = JSON.stringify(
-  {
-    project: "tagai",
-    method: "bond-account",
-  },
-  null,
-  4
-);
-
 export const RegisterSteemMessage = JSON.stringify(
   {
     project: "tagai",

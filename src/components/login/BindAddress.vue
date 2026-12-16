@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { useAccountStore } from "@/stores/web3";
 import { ref, watch } from "vue";
-import { checkEthUsed, bondEth } from '@/apis/api'
-import { BondEthMessage } from '@/config'
+import { checkEthUsed, bondEth, requestWalletBinding } from '@/apis/api'
 import { signMessage } from "@/utils/wallets";
 import { handleErrorTip } from "@/utils/notify";
 import { useModalStore } from "@/stores/common";
@@ -44,23 +43,23 @@ watch(() => accStore.ethConnectAddress, (address) => {
 async function confirm() {
   try{
     loading.value = true;
-    if((await checkEth(accStore.ethConnectAddress))) {
-      return;
-    }
-    accStore.setAccount({
-      ...accStore.getAccountInfo,
-      walletType: 1
-    })
-    const signature = await signMessage(BondEthMessage);
-    if (!signature) {
-      return;
-    }
-    await bondEth(accStore.ethConnectAddress, accStore.getAccountInfo!.twitterId, signature, BondEthMessage)
-    accStore.getAccountInfo!.ethAddr = accStore.ethConnectAddress
-    accStore.setAccount({
-      ...accStore.getAccountInfo!,
-      ethAddr: accStore.ethConnectAddress
-    })
+    const account = accStore.getAccountInfo;
+    const address = accStore.ethConnectAddress;
+    const session = accStore.sessionVersion;
+    const isCurrentWallet = () => accStore.isSessionCurrent(session) &&
+      accStore.getAccountInfo?.twitterId === account?.twitterId && accStore.ethConnectAddress === address;
+    if (!account?.twitterId || await checkEth(address) || !isCurrentWallet()) return;
+
+    accStore.setAccount({ ...account, walletType: 1 });
+    const { nonce, message } = await requestWalletBinding(address, account.twitterId);
+    if (!isCurrentWallet()) return;
+
+    const signature = await signMessage(message);
+    if (!signature || !isCurrentWallet()) return;
+
+    await bondEth(address, account.twitterId, signature, nonce);
+    if (!isCurrentWallet()) return;
+    accStore.setAccount({ ...account, ethAddr: address, walletType: 1 });
     useModalStore().setModalVisible(false)
   } catch (e) {
     handleErrorTip(e)

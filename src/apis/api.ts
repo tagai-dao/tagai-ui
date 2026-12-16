@@ -97,8 +97,11 @@ export const checkRegister = async (twitterId: string) =>
 export const checkFarcaster = async (fid: string) =>
   get(BACKEND_API_URL + '/user/checkFarcasterUsed', { fid })
 
-export const bondEth = async (ethAddr: string, twitterId: string, signature: `0x${string}`, infoStr: string) =>
-  post(BACKEND_API_URL + '/user/bondEth', { ethAddr, twitterId, signature, infoStr })
+export const requestWalletBinding = async (ethAddr: string, twitterId: string) =>
+  post(BACKEND_API_URL + '/user/bondEthChallenge', { ethAddr, twitterId }, { refreshAuth: false }) as Promise<{ nonce: string, message: string }>
+
+export const bondEth = async (ethAddr: string, twitterId: string, signature: `0x${string}`, nonce: string) =>
+  post(BACKEND_API_URL + '/user/bondEth', { ethAddr, twitterId, signature, nonce })
 
 export const bondEthByPrivyAccToken = async (twitterId: string, ethAddr: string, privyAccessToken: string) =>
   post(BACKEND_API_URL + '/user/bondEthByPrivyAccessToken', { twitterId, ethAddr, privyAccessToken })

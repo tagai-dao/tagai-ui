@@ -87,11 +87,13 @@ export function post(url: string, params?: object, config?: any) {
       .post(url, params, config)
       .then(res => {
         if (res.data.jwt) {
-          const accStore = useAccountStore();
-          accStore.setAccount({
-            ...accStore.getAccountInfo,
-            accessToken: res.data.jwt
-          })
+          if (config?.refreshAuth !== false) {
+            const accStore = useAccountStore();
+            accStore.setAccount({
+              ...accStore.getAccountInfo,
+              accessToken: res.data.jwt
+            })
+          }
           return resolve(res.data.data)
         }
 
