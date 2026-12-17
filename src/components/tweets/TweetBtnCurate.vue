@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import {computed, ref} from "vue";
+import { steemLinkReady } from '@/composables/steemLinkReady'
+import {computed, ref, onUnmounted, watch} from "vue";
 import {handleErrorTip} from "@/utils/notify";
-import {useStateStore} from "@/stores/common";
-import { type Tweet } from "@/types";
+import {useModalStore, useStateStore} from "@/stores/common";
+import { GlobalModalType, type Tweet } from "@/types";
 import { OperateType, useTweet } from "@/composables/useTweet";
 import errCode from "@/errCode";
 import { useAccount } from "@/composables/useAccount";
+import { useChainStore } from "@/stores/chain";
 import { useAccountStore } from "@/stores/web3";
 import { useCommunityStore } from "@/stores/community";
 import { create } from "@/utils/ipshare";
@@ -42,22 +44,49 @@ async function createIPShare() {
   }
 }
 
+const accounts = useAccountStore()
+const chains = useChainStore()
+const modal = useModalStore()
+let mounted = true
+onUnmounted(() => { mounted = false })
+watch([() => accounts.sessionVersion, () => accounts.getAccountInfo?.twitterId,
+  () => chains.activeChainId, () => props.tweet.tweetId], () => { curateVisible.value = false })
+
 async function preCurate() {
-  // if (useCommunityStore().currentSelectedCommunity?.distributionEnded) {
-  //     handleErrorTip(errCode.DISTRIBUTION_ENDED)
-  //     return;
-  //   }
-  if (!(await preCheckCuration(OperateType.CURATE, props.tweet))) {
-    return;
-  }
-  curateVisible.value = true
+  if (isCurating.value) return
+  isCurating.value = true
+  const current = accounts.getAccountInfo
+  const version = accounts.sessionVersion
+  const chain = chains.activeChainId
+  const id = props.tweet.tweetId
+  const valid = () => mounted && accounts.isSessionCurrent(version) && chain === chains.activeChainId &&
+    current?.twitterId === accounts.getAccountInfo?.twitterId && id === props.tweet.tweetId
+  try {
+    if (!(await preCheckCuration(OperateType.CURATE, props.tweet, 0, steemLinkReady.value)) || !valid()) return
+    const key = 'steem-prompt-' + current.twitterId
+    let skipped = false
+    try { skipped = sessionStorage.getItem(key) === '1' } catch {}
+    if (steemLinkReady.value && !current.steemId && !skipped) {
+      let resumed = false
+      modal.setModalVisible(true, GlobalModalType.Register, { resume() {
+        if (resumed || !valid()) return
+        resumed = true
+        try { sessionStorage.setItem(key, '1') } catch {}
+        curateVisible.value = true
+      } })
+      return
+    }
+    curateVisible.value = true
+  } catch (error) {
+    handleErrorTip(error)
+  } finally { isCurating.value = false }
 }
 
 async function confirmCurate() {
   try{
     if (isCurating.value) return
     isCurating.value = true
-    if (!(await preCheckCuration(OperateType.CURATE, props.tweet, curateAmount.value))) {
+    if (!(await preCheckCuration(OperateType.CURATE, props.tweet, curateAmount.value, steemLinkReady.value)) || !curateVisible.value) {
       return;
     }
     await userCurate(props.tweet, props.tweet.tick!, curateAmount.value)

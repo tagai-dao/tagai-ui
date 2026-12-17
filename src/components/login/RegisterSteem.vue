@@ -218,6 +218,7 @@ async function register() {
     localStorage.removeItem('payTokenHash')
     useModalStore().setModalCloseEnable(true);
     useModalStore().setModalVisible(false)
+    useModalStore().modalParams?.resume?.()
   } catch (error) {
     if(error === ErrCode.TRANSACTION_INVALID) {
       localStorage.removeItem('payTokenHash')
@@ -354,6 +355,10 @@ onMounted(async () => {
 </script>
 
 <template>
+  <p v-if="!accStore.getAccountInfo.steemId" class="px-6 pt-4 text-sm text-center text-gray-500">
+    {{ $i18n.locale.startsWith('zh') ? '由 TagAI 代注册的 Steem 账号，同步的帖子和评论的作者收益将 100% 分配给 @tiptag。'
+      : 'For Steem accounts created by TagAI, 100% of author rewards on synced posts and replies go to @tiptag.' }}
+  </p>
   <BondEthModal v-if="step === 1" />
   <div v-else-if="step === 2" class="p-6">
     <div v-show="!accStore.getAccountInfo.steemId" class="text-center text-base text-black font-normal mb-8">{{ $t("loginView.registerRequire") }}</div>

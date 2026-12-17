@@ -73,7 +73,7 @@ export const useTweet = () => {
     }
   }
 
-  const preCheckCuration = async (opType: OperateType, tweet?: Tweet, costVp: number = 0) => {
+  const preCheckCuration = async (opType: OperateType, tweet?: Tweet, costVp: number = 0, localCuration = false) => {
     const account = useAccountStore().getAccountInfo
     if (!account?.twitterId) {
       useAccount().logout();
@@ -181,6 +181,7 @@ export const useTweet = () => {
         if (tweet?.twitterId == account.twitterId) {
           throw errCode.CANT_CURATE_SELF
         }
+        if (localCuration) break
         if (!isAddress(account.ethAddr ?? '')) {
           useModalStore().setModalVisible(true, GlobalModalType.BondEth)
           return false
