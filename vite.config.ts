@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath, URL } from 'node:url'
 import { resolve, dirname } from 'node:path'
 import { defineConfig } from 'vite'
@@ -18,6 +20,7 @@ import veauryVitePlugins from "veaury/vite/esm"
 
 // https://vitejs.dev/config/
 export default defineConfig( (): any => {
+  let outputDir: string
   return {
     plugins: [
       // vue(),
@@ -54,6 +57,12 @@ export default defineConfig( (): any => {
         include: resolve(dirname(fileURLToPath(import.meta.url)), './src/lang/locales/**'),
       }),
       viteCommonjs(),
+      {
+        name: 'tagai-precache-output',
+        configResolved(config: import('vite').ResolvedConfig) {
+          outputDir = resolve(config.root, config.build.outDir)
+        },
+      },
       VitePWA({
         // disable: true,
         registerType: 'prompt',
@@ -66,6 +75,22 @@ export default defineConfig( (): any => {
           globPatterns: ['**/*.{react_vue_utils,css,html}']
         },
         injectManifest: {
+          // Keep the original chunks and module graph for normal page loads.
+          // Only the installing worker uses this optional transport bundle.
+          manifestTransforms: [async entries => {
+            const scripts = entries.filter(e => !e.revision && !e.integrity &&
+              /^assets\/[^/]+-[\w-]{8}\.js$/.test(e.url) && e.size <= 64 * 1024)
+            const chunks = await Promise.all(scripts.map(async e =>
+              [e.url, await readFile(resolve(outputDir, e.url), 'utf8')] as const))
+            const json = JSON.stringify(Object.fromEntries(chunks))
+            const digest = createHash('sha256').update(json).digest()
+            const url = 'assets/pwa-' + digest.toString('hex').slice(0, 24) + '.json'
+            await writeFile(resolve(outputDir, url), json)
+            const pack = { url, integrity: 'sha256-' + digest.toString('base64') }
+            const packed = new Set(scripts)
+            return { manifest: entries.map(e => e.url === 'index.html' ? { ...e, pack }
+              : packed.has(e) ? { ...e, packed: true } : e), warnings: [] }
+          }],
           globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html', 'assets/distribution-pay.html', 'assets/studio-privy-pay.html', 'assets/studio-token.html', 'assets/studio-nutbox.html', 'assets/studio-draw.html'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024
         },

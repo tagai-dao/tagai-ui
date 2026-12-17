@@ -1,3 +1,4 @@
+import { installRelease } from '../src/service-worker/installRelease.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -42,7 +43,8 @@ const built = await build({
       export class PrecacheController {
         constructor({plugins}) { f.plugins = plugins }
         addToCacheList(entries) { if (!f.plugins?.length) throw Error('Missing validation') }
-        install() { return f.download }
+        strategy = { cacheName: 'test', handleAll: () => [f.download, Promise.resolve()] }
+        getCacheKeyForURL(url) { return url }
         createHandlerBoundToURL(url) { return () => f.cached[url] }
       }
       export class PrecacheRoute {}
@@ -55,7 +57,9 @@ test('root and chain-prefixed refreshes use the same release shell, while assets
   const previousSelf = globalThis.self
   let skips=0
   const listeners={}
-  globalThis.self = { __WB_MANIFEST: [], addEventListener(name,fn) {listeners[name]=fn}, skipWaiting(){skips++} }
+  globalThis.self = { location: {href:'https://tagai.fun/sw.js'},
+    caches: { open: async () => ({ keys: async () => [] }) },
+    __WB_MANIFEST: [{url:'index.html'}], addEventListener(name,fn) {listeners[name]=fn}, skipWaiting(){skips++} }
   globalThis.swFixture = { routes: [], cached: { '/index.html': 'release-A' } }
   try {
     await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`)
@@ -168,4 +172,48 @@ test('first install stays quiet, background changes notify on return, and checks
   await Promise.resolve()
   assert.equal(page.notices, 1)
   assert.equal(page.checks, 1)
+})
+
+test('precache pack, fallback and bounded Workbox downloads', async t => {
+  const pack = {url:'assets/pwa-test.json', integrity:'sha256-test'}
+  const files = Array.from({length: 32}, (_, i) => ({url:'assets/script'+i+'-abcdefgh.js', packed:true}))
+  const scope = 'https://tagai.fun/'
+  const cached = new Map()
+  const cache = {
+    keys: async () => [...cached.keys()].map(url => new Request(url)),
+    put: async (req, res) => cached.set(req.url, await res.text()),
+  }
+  const previous = globalThis.self
+  globalThis.self = { location:{href:scope}, caches:{ open:async () => cache } }
+  t.after(() => {globalThis.self = previous})
+  let active = 0, peak = 0, calls = 0
+  const release = {
+    getCacheKeyForURL: url => url,
+    strategy: {
+      handleAll({request, params}) {
+        assert.equal(request.url, params.cacheKey)
+        calls++
+        peak = Math.max(peak, ++active)
+        return [Promise.resolve(), new Promise(done => setImmediate(() => { active--; done() }))]
+      }
+    }
+  }
+  const fetchPack = t.mock.method(globalThis,'fetch',async () => Response.json(
+    Object.fromEntries(files.map(e => [e.url,'export default 1']))))
+  const install = () => installRelease(release, [{url:'index.html',pack}, ...files], {})
+  await install()
+  assert.equal(active, 0)
+  assert.equal(calls, 1)
+  assert.equal(cached.size, files.length)
+  assert.equal(fetchPack.mock.calls[0].arguments[1].integrity, pack.integrity)
+  cached.delete(scope + files[0].url)
+  await install()
+  assert.equal(fetchPack.mock.callCount(), 1, 'one changed chunk should skip the pack')
+  cached.clear()
+  fetchPack.mock.mockImplementation(async () => {throw Error('integrity mismatch')})
+  calls = 0
+  await install()
+  assert.equal(calls, files.length + 1)
+  assert.equal(peak, 8)
+  assert.equal(active, 0)
 })
