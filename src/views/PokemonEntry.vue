@@ -17,6 +17,11 @@ const modal = useModalStore()
 const flow = computed(() => typeof route.query.state === 'string' && uuid.test(route.query.state) ? route.query.state : '')
 const account = computed(() => accounts.getAccountInfo)
 const busy = ref(false)
+const completedFlow = ref('')
+const communityDone = computed(() => !!flow.value && completedFlow.value === flow.value)
+function closeAuthorization() {
+  window.close()
+}
 const status = ref('')
 let retryWhenReady = false
 let automaticFlow = ''
@@ -29,7 +34,8 @@ function openLogin() {
 
 async function enterGame() {
   const player = account.value
-  if (!flow.value || busy.value) return
+  if (!flow.value || busy.value || communityDone.value) return
+  const requestFlow = flow.value
   if (!player?.twitterId || !player.accessToken) {
     status.value = 'TagAI 登录信息尚未就绪，请完成登录。'
     openLogin()
@@ -57,6 +63,13 @@ async function enterGame() {
     })
     const reply = await res.json()
     if (!accounts.isSessionCurrent(session)) { status.value='账号已切换，请重新验证。'; return }
+    if (requestFlow !== flow.value) return
+    // TagClaw polls app-finish in the original tab. Never navigate the popup to the standalone game.
+    if (res.ok && reply.native === true) {
+      completedFlow.value = requestFlow
+      closeAuthorization()
+      return
+    }
     if (res.ok && typeof reply.code === 'string' && uuid.test(reply.code)) {
       status.value = '正在返回游戏…'
       location.replace(gameOrigin + '/#code=' + reply.code)
@@ -110,6 +123,11 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
 <template>
   <section class="mx-auto flex h-full max-w-lg flex-col items-start justify-center gap-4 overflow-auto p-6">
     <h1 class="text-h3">Pokémon FireRed AIPRO</h1>
+    <template v-if="communityDone">
+      <p role="status">授权成功，请返回原来的 TagClaw 游戏标签页继续试玩。</p>
+      <button type="button" class="underline" @click="closeAuthorization">关闭此页</button>
+    </template>
+    <template v-else>
     <p>使用 X 或邮箱登录。首次使用 TagAI 将创建账号并准备 Privy 钱包。</p>
     <a v-if="!flow" :href="gameOrigin" class="underline">返回游戏入口</a>
     <template v-else>
@@ -123,6 +141,7 @@ watch(() => [flow.value, wallet.sdkReady, wallet.walletBinding, account.value?.t
       <button v-if="account" type="button" class="underline" @click="openLogin">重新登录或切换账户</button>
       <p role="status">{{ status }}</p>
       <a :href="gameOrigin" class="underline">返回游戏入口</a>
+    </template>
     </template>
   </section>
 </template>
