@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { steemLinkReady } from '@/composables/steemLinkReady'
 import {onMounted, ref, computed, watch} from "vue";
 import TabBlink from "@/views/profile/TabBlink.vue";
 import TabPost from "@/views/profile/TabPost.vue";
@@ -283,6 +284,13 @@ onMounted(() => {
           <img v-else class="w-4 h-4 min-w-4" src="~@/assets/icons/icon-logout.svg" alt="">
         </button>
       </div>
+      <button v-if="steemLinkReady" type="button"
+        class="mt-3 flex w-full items-center justify-between rounded-xl border px-4 py-3 text-sm"
+        @click="useModalStore().setModalVisible(true, GlobalModalType.Register)">
+        <strong>Steem</strong>
+        <span class="text-orange-500">{{ accStore.getAccountInfo.steemId ? '@' + accStore.getAccountInfo.steemId :
+          ($i18n.locale.startsWith('zh') ? '绑定或注册' : 'Link or register') }} ›</span>
+      </button>
       <div v-if="accStore.getAccountInfo.farcasterName && accStore.getAccountInfo.isAuthFarcaster" class="pl-14 flex justify-start items-center gap-3a mt-2">
         <img class="w-4 h-4" src="~@/assets/icons/icon-farcaster.svg" alt="">
         <div class="ml-2 text-sm">

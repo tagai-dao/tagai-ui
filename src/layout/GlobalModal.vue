@@ -8,6 +8,8 @@ import AuthTwitter from '@/components/login/AuthTwitter.vue'
 import BondEthModal from '@/components/login/BondEthModal.vue'
 import ChoseWallet from '@/components/login/ChoseWallet.vue'
 import RegisterSteem from '@/components/login/RegisterSteem.vue'
+import SteemLink from '@/components/login/SteemLink.vue'
+import { useAccountStore } from '@/stores/web3'
 import CreateIPShareModal from '@/components/common/CreateIPShareModal.vue'
 import CreatePredictModal from '@/components/common/CreatePredictModal.vue'
 import ModifyCoinModal from '@/components/common/ModifyCoinModal.vue'
@@ -17,7 +19,25 @@ import PredictLiquidityModal from '@/components/common/PredictLiquidityModal.vue
 
 import TradeCurationRewardsModal from '@/components/feed/TradeCurationRewardsModal.vue'
 
+import { watch } from 'vue'
+import { useChainStore } from '@/stores/chain'
+import { API_BASE_URL } from '@/config/api'
+import { steemLinkReady } from '@/composables/steemLinkReady'
+
 const modalStore = useModalStore()
+const accounts = useAccountStore()
+const chains = useChainStore()
+watch([() => accounts.getAccountInfo?.twitterId, () => chains.activeChainId], ([id, chain], _, cleanup) => {
+  steemLinkReady.value = false
+  if (!id || !chain || ![0, 1, 5].includes(accounts.getAccountInfo.accountType ?? 0)) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  fetch(API_BASE_URL + '/register/steem', {
+    signal: controller.signal, headers: { 'X-Chain-Id': String(chain) }, cache: 'no-store'
+  }).then(r => r.ok ? r.json() : null).then(data => {
+    if (!controller.signal.aborted && data?.steemLink === true) steemLinkReady.value = true
+  }).catch(() => { /* Keep the original registration flow on older servers. */ })
+}, { immediate: true })
 </script>
 
 <template>
@@ -42,7 +62,10 @@ const modalStore = useModalStore()
     <AuthTwitter v-if="modalStore.modalType===GlobalModalType.Login" :pokemon="modalStore.modalParams?.pokemon"/>
     <BondEthModal v-if="modalStore.modalType===GlobalModalType.BondEth"/>
     <ChoseWallet @chosedWallet="modalStore.setModalVisible(false)" v-if="modalStore.modalType === GlobalModalType.ChoseWallet"/>
-    <RegisterSteem v-if="modalStore.modalType === GlobalModalType.Register"/>
+    <template v-if="modalStore.modalType === GlobalModalType.Register">
+      <SteemLink v-if="steemLinkReady"/>
+      <RegisterSteem v-else/>
+    </template>
     <CreateIPShareModal v-if="modalStore.modalType === GlobalModalType.CreateIPShare"/>
     <CreatePredictModal v-if="modalStore.modalType === GlobalModalType.CreatePredict"/>
     <ModifyCoinModal v-if="modalStore.modalType === GlobalModalType.ModifyCoin"/>
