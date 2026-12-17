@@ -39,3 +39,42 @@ test('identity verification rejects redirects and reports an expired code', asyn
   t.mock.restoreAll()
  }
 })
+
+test('game review binds the exchanged account and wallet to the exact allowed action', async t => {
+  const wallet = '0x' + 'd'.repeat(40)
+  const ticket = 'e'.repeat(64)
+  const draft = {accountId:'17', from:wallet, kind:'item', chainId:56, expires:Date.now()+300000,
+    gameId:'1'.repeat(64), version:'2'.repeat(64)}
+  const verified = {permission:'itemPayment', ticket:'f'.repeat(64), draft}
+  let response = verified
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url)
+    if (url.endsWith('/exchange')) {
+      assert.deepEqual(JSON.parse(init.body),proof)
+      return Response.json({token:'c'.repeat(64),account:{id:'17',walletAddress:wallet}})
+    }
+    if (url.endsWith('/session')) return new Response(null,{status:204})
+    assert.equal(url,'https://play.tagclaw.com/_play/wallet-review')
+    assert.deepEqual(JSON.parse(init.body),{ticket,accountId:'17',wallet,signing:true})
+    assert.equal(init.headers.Authorization,undefined)
+    return response ? Response.json(response) : new Response(null,{status:403})
+  })
+  const run = () => onRequestPost({request:request({...proof,ticket,signing:true,accountId:'123',wallet:'fake'})})
+  const ok = await run()
+  assert.deepEqual(await ok.json(),{id:'17',draft,ticket:verified.ticket})
+  assert.ok(calls[1].endsWith('/session'))
+  for (const kind of ['nativePayment','nftPurchase','nftSell','nftTransfer','nftMint','erc20Approve',
+      'erc20Trade','erc20Transfer','tagai','nutbox']) {
+    response = {...verified,permission:kind,draft:{...draft,kind,direct:true}}
+    assert.equal((await run()).status,200)
+    response.permission='itemPayment'
+    assert.equal((await run()).status,403)
+  }
+  for (const invalid of [null, {...verified,permission:'nftDraw'}, {...verified,ticket},
+    ...[{accountId:'8'},{from:'0x'+'a'.repeat(40)},{chainId:1},{expires:0},{version:''},{gameId:''},{kind:'unknown'}]
+      .map(patch=>({...verified,draft:{...draft,...patch}}))]) {
+    response = invalid
+    assert.equal((await run()).status,403)
+  }
+})

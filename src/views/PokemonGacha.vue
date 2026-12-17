@@ -21,6 +21,9 @@ const nft = parseAbi(['function ownerOf(uint256) view returns (address)','functi
 const rpc = createPublicClient({chain:bsc, transport:fallback(
   ['https://bsc-rpc.publicnode.com','https://bsc-dataseed.bnbchain.org','https://rpc-bsc.48.club']
     .map(url=>http(url,{timeout:4000,retryCount:0})),{retryCount:0})})
+import {nativeGameReview} from '@/utils/studioCheckoutIdentity'
+const review = nativeGameReview('pokemonDraw')
+const authorized = ref(!review)
 const params = new URLSearchParams(location.search)
 const expected = (params.get('wallet') || '').toLowerCase()
 const session = ref(''), balance = ref<bigint>(), quote = ref<readonly [bigint,bigint,bigint]>(), minimum = ref(0n)
@@ -154,6 +157,12 @@ async function send(data:Hash,value:bigint, fixedGasPrice?:bigint) {
   const gas=(estimate*120n+99n)/100n
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
   if(!(await signer.getAddresses()).some(a=>a.toLowerCase()===address) || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
+  if (review) {
+    authorized.value=false
+    await review(true)
+    if (!mounted || !visible.value || owner.value!==address) throw Error('请重新核对游戏账号')
+    authorized.value=true
+  }
   return signer.sendTransaction({...tx,gas,chain:signer.chain})
 }
 async function describe(collection:Address,id:bigint) {
@@ -251,8 +260,8 @@ async function play(processQueue=false, keep=false) {
   finally {busy.value=false;if(owner.value)rpc.getBalance({address:owner.value}).then(v=>balance.value=v).catch(()=>{})}
 }
 async function init() {
-  try{const saved=localStorage.getItem(key);order.value=saved?JSON.parse(saved):undefined;await refresh();message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'}
-  catch{message.value='请核对游戏登录与网络后刷新。'}
+  try{if(review){authorized.value=false;await review(false);authorized.value=true}const saved=localStorage.getItem(key);order.value=saved?JSON.parse(saved):undefined;await refresh();message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'}
+  catch{message.value=authorized.value?'请核对游戏登录与网络后刷新。':'当前游戏授权无效，请返回游戏重试。'}
 }
 onMounted(()=>{
   window.addEventListener('message',signerMessage)
@@ -290,11 +299,12 @@ async function reset() {
 <p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
 <p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> <span v-if="quote">（含随机数费用 {{formatEther(quote[1])}} BNB）</span> · 网络费另计</p>
 <p role="status">{{message}}</p>
+<template v-if="authorized">
 <button v-if="embedded" ref="primary" @click="openSigner">打开钱包签名页 · S</button>
 <button v-else-if="!order && !walletConnected" ref="primary" :disabled="busy || !owner" @click="connectWallet">{{busy ? '连接中…' : '连接绑定钱包 · S'}}</button>
 <button v-else-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
 {{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
-<button v-else ref="primary" @click="reset">完成 · S</button></section>
+<button v-else ref="primary" @click="reset">完成 · S</button></template></section>
 <aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
 
 <button :disabled="busy" @click="init">刷新</button>

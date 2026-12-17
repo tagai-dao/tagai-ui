@@ -10,6 +10,8 @@ import {GlobalModalType} from '@/types'
 import {getWalletClient,getPreparedWalletClient,getReadOnlyClient} from '@/utils/wallets'
 import {indexBrokerNftAbi,indexBrokerNftAmmAbi,erc20NutboxAbi} from '@/utils/nutboxNft'
 import {aipro as token,quoteShortfall,swapShortfall} from '@/utils/pokemonPool'
+import {nativeGameReview} from '@/utils/studioCheckoutIdentity'
+const review = nativeGameReview('pokemonMarket')
 const amm='0xa6c5dfcd15f1c2b212bb7b911d7c2ead49cebf3c'
 
 
@@ -101,7 +103,13 @@ async function run(sign:boolean) {
       throw Error('当前签名钱包与参赛账号不匹配，请重新连接 TagAI。')
     let order=await reconcile(owner)
     if(order.completed){done.value=true;message.value='已购买，请返回游戏验证持仓。';return}
-    if(!sign){step.value=await prepare();message.value='';return}
+    if(!sign){
+      const next = await prepare()
+      await review?.(false,next.action)
+      step.value=next
+      message.value=''
+      return
+    }
     const approvedFee=step.value?.fee
     let maySwap=step.value?.action==='swap'
     while(!done.value){
@@ -115,6 +123,8 @@ async function run(sign:boolean) {
         const wallet=await getPreparedWalletClient(56)
         const {request}=await getReadOnlyClient(56).simulateContract(swapShortfall(owner,s.shortfall,s.amount,s.deadline))
         if(account()!==owner) throw Error('钱包已切换。')
+        await review?.(true,s.action)
+        if(account()!==s.account) throw Error('钱包已切换。')
         const hash=await wallet.writeContract(request)
         save(owner,{...order,pending:{phase:'swap',hash}})
         await reconcile(owner)
@@ -126,6 +136,8 @@ async function run(sign:boolean) {
           : {address:amm,abi:indexBrokerNftAmmAbi,functionName:'buyNextNFT',args:[],value:t.fee}
         const {request}=await client.simulateContract({...tx,account:s.account} as any)
         if(account()!==s.account)throw Error('钱包已切换。')
+        await review?.(true,s.action)
+        if(account()!==s.account) throw Error('钱包已切换。')
         const hash=await wallet.writeContract(request as any)
         save(owner,{...order,pending:{phase:s.action==='approve'?'approve':'buy',hash}})
         message.value='等待确认：'+hash
@@ -134,7 +146,13 @@ async function run(sign:boolean) {
       }
       message.value='本步已确认，请在钱包中确认下一步。'
       order=readOrder(owner)
-      step.value=await prepare()
+      const next = await prepare()
+      if (review) {
+        await review(false,next.action)
+        step.value=next
+        return
+      }
+      step.value=next
     }
   } catch(e){if(e instanceof AlreadyOwnsNft)done.value=true;step.value=undefined;message.value=e instanceof Error?e.message:String(e)}
   finally{busy.value=false}

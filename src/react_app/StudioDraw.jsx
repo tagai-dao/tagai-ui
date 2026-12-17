@@ -12,7 +12,7 @@ import { createPublicClient, fallback, http } from "viem";
 import { customBsc } from "@/utils/privy";
 import { PrivyConfig } from "@/config";
 import { checkStudioWallet } from "@/utils/studioToken";
-import { studioCheckoutIdentity } from "@/utils/studioCheckoutIdentity";
+import { walletReview } from "@/utils/studioCheckoutIdentity";
 import { formatEther } from "viem";
 import { findConnectedEmbeddedWallet } from "./embeddedWallet.mjs";
 import {
@@ -36,7 +36,7 @@ const phases = {
   reverted: "抽取交易已回滚",
   check: "当前钱包未持有，请到 Begbet 核对结算",
 };
-function Draw({ draft, reply }) {
+function Draw({ draft, reply, verifyReview }) {
   const { from, contract } = draft;
   const key = orderKey(from);
   const { ready, authenticated } = usePrivy();
@@ -65,10 +65,10 @@ function Draw({ draft, reply }) {
         throw Error("请先在 TagAI 登录游戏所用的账号并确认 Privy 钱包。");
       const saved = localStorage.getItem("accountInfo");
       const a = JSON.parse(saved || "null");
-      const verify = async () => {
+      const verify = async (signing = false) => {
         if (!a?.accessToken || saved !== localStorage.getItem("accountInfo"))
           throw Error("请重新核对账号");
-        const id = await studioCheckoutIdentity(a.twitterId, a.accessToken);
+        const id = await verifyReview(signing);
         await checkStudioWallet(
           draft,
           id,
@@ -119,12 +119,12 @@ function Draw({ draft, reply }) {
           }
           if (action === "pay" || action === "keep") {
             const paying = action === "pay";
-            if (paying ? !!o : !o?.draw || o.draw !== order?.draw || o.keep)
+            if (paying ? !!o : !o?.draw || o.contract !== contract || o.draw !== order?.draw || o.keep)
               throw Error("订单已变化，请刷新");
             const tx = paying
               ? await prepareDraw(client, from, contract, q)
               : await prepareClaim(client, from, o.draw, state);
-            await verify();
+            await verify(true);
             const step = paying ? "draw" : "keep";
             const prior = o;
             const reserved = {
@@ -178,6 +178,7 @@ function Draw({ draft, reply }) {
       );
     } catch (e) {
       setQuote(null);
+      setState(null);
       setMessage(e.shortMessage || e.message || "请稍后复核");
     } finally {
       setBusy(false);
@@ -243,7 +244,7 @@ function Draw({ draft, reply }) {
                   {String(state.block)}
                 </p>
               )}
-              {state.phase === "claim" && !order.keep && !order.uncertain && (
+              {state.phase === "claim" && order.contract === contract && !order.keep && !order.uncertain && (
                 <button disabled={busy} onClick={() => act("keep")}>
                   确认保留 NFT
                 </button>
@@ -269,29 +270,32 @@ function Draw({ draft, reply }) {
     </>
   );
 }
-export function mount(encoded, order, reply) {
+export async function mount(nonce, ticket, reply) {
   const target = document.getElementById("review");
-  let draft;
+  let draft, snapshot;
   try {
-    if (order) draft = validateOrder(order);
-    else
-      draft = JSON.parse(atob(encoded.replace(/-/g, "+").replace(/_/g, "/")));
-    if (
-      !order &&
-      (!/^[1-9]\d{0,19}$/.test(draft.accountId) ||
-        ![draft.contract, draft.from].every(
-          (v) =>
-            typeof v === "string" &&
-            /^0x[a-f0-9]{40}$/.test(v) &&
-            !/^0x0{40}$/.test(v),
-        ))
-    )
-      throw Error();
-  } catch {
-    target.textContent = "请从游戏商店重新打开共享池。";
+    const initial = await walletReview(ticket, false);
+    draft = validateOrder(initial.draft);
+    snapshot = JSON.stringify(draft);
+  } catch (error) {
+    target.textContent = error.message || "请从游戏商店重新打开核对页。";
     return;
   }
-  createRoot(target).render(
+  const verifyReview = async (signing = false, approval = false) => {
+    const current = await walletReview(ticket, signing, approval);
+    if (JSON.stringify(current.draft) !== snapshot || Date.now() >= draft.expires)
+      throw Error("订单已变化，请重新进入游戏。");
+    ticket = current.ticket;
+    return current.id;
+  };
+  const order = { ...draft, nonce };
+  const root = createRoot(target);
+  const invalidate = () => root.render(<p>账号已变化或授权已过期，请从游戏商店重新进入。</p>);
+  window.addEventListener("storage", (event) => {
+    if (!event.key || event.key === "accountInfo") invalidate();
+  });
+  setTimeout(invalidate, Math.max(0, draft.expires - Date.now()));
+  root.render(
     <PrivyProvider
       appId={PrivyConfig.appId}
       clientId={PrivyConfig.clientId}
@@ -304,10 +308,12 @@ export function mount(encoded, order, reply) {
         supportedChains: [customBsc],
       }}
     >
-      {order && order.kind !== "draw" ? (
-        <PlayerShop draft={draft} reply={reply} client={client} />
+      <p><bdi>{draft.title}</bdi> · {draft.releaseLabel || "当前版本"}</p>
+      <small>游戏 {draft.gameId.slice(0, 12)} · 构建 {draft.version.slice(0, 12)} · 账号 {draft.accountId}</small>
+      {order.kind !== "draw" ? (
+        <PlayerShop draft={order} verifyReview={verifyReview} reply={reply} client={client} />
       ) : (
-        <Draw draft={draft} reply={reply} />
+        <Draw draft={order} verifyReview={verifyReview} reply={reply} />
       )}
     </PrivyProvider>,
   );

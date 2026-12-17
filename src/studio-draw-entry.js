@@ -1,12 +1,12 @@
 // Remove the fragment before importing the wallet SDK or application modules.
 const encoded = location.hash.slice(1);
 history.replaceState(null, "", location.pathname);
-const load = (draft, reply) =>
+const load = (ticket, reply) =>
   import("./react_app/StudioDraw.jsx")
-    .then(({ mount }) => mount(encoded, draft, reply))
+    .then(({ mount }) => mount(encoded, ticket, reply))
     .catch(() => {
       document.getElementById("review").textContent =
-        "无法加载抽取核对页，请返回 Studio 重试。";
+        "无法加载交易核对页，请返回 Studio 重试。";
     });
 
 if (/^player-[a-f0-9-]{36}$/.test(encoded) && window.opener) {
@@ -25,8 +25,8 @@ if (/^player-[a-f0-9-]{36}$/.test(encoded) && window.opener) {
     )
       return;
     window.removeEventListener("message", init);
-    load({ ...e.data.draft, nonce: encoded }, reply);
+    load(e.data.ticket, reply);
   };
   window.addEventListener("message", init);
   reply({ phase: "ready" });
-} else load();
+} else document.getElementById("review").textContent = "请从游戏商店重新发起交易。";
