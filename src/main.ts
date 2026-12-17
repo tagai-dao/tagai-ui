@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import VueApexCharts from "vue3-apexcharts";
 import i18n from "@/lang";
 
+import { watchForUpdates } from './service-worker/updates'
 import App from './App.vue'
 import router from './router'
 import './assets/style/main.css'
@@ -32,6 +33,7 @@ setVeauryOptions({
     }
 })
 
+watchForUpdates()
 const app = createApp(App)
 app.config.globalProperties.$apexcharts = VueApexCharts;
 

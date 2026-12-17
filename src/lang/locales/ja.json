@@ -1,4 +1,5 @@
 {
+  "pwaUpdate": "新しいバージョンがあります。作業を終えてからページを再読み込みしてください。",
   "v15Trade": {
     "binanceOnly": "ボンディングカーブ期間はBinance Walletのみ購入できます",
     "checkingRegistration": "ウォレットの購入資格を確認中…"

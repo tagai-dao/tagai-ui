@@ -1,4 +1,5 @@
 {
+  "pwaUpdate": "Hay una actualización disponible. Recarga la página cuando termines tu tarea.",
   "v15Trade": {
     "binanceOnly": "Solo Binance Wallet puede comprar durante la curva de vinculación",
     "checkingRegistration": "Comprobando si la cartera puede comprar…"
