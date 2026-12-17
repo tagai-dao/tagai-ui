@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
-import { validatedPrecachePlugin as plugin, navigationDenylist } from '../src/service-worker/precachePolicy.js'
+import { validatedPrecachePlugin as plugin, navigationDenylist, pruneReleases } from '../src/service-worker/precachePolicy.js'
 
 const request = path => new Request(`https://tagai.fun${path}`)
 const response = (mime, status = 200) => new Response('body', { status, headers: { 'content-type': mime } })
@@ -38,11 +38,15 @@ const built = await build({
     build.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: `
       const f = globalThis.swFixture;
       export const setCacheNameDetails = value => f.cacheDetails = value;
-      export const addPlugins = value => f.plugins = value;
       export const cleanupOutdatedCaches = () => {};
-      export const precacheAndRoute = () => { if (!f.plugins?.length) throw Error('Missing validation'); };
-      export const createHandlerBoundToURL = url => () => f.cached[url];
-      export const registerRoute = route => f.routes.push(route);
+      export class PrecacheController {
+        constructor({plugins}) { f.plugins = plugins }
+        addToCacheList(entries) { if (!f.plugins?.length) throw Error('Missing validation') }
+        install() { return f.download }
+        createHandlerBoundToURL(url) { return () => f.cached[url] }
+      }
+      export class PrecacheRoute {}
+      export const registerRoute = (route, handler) => f.routes.push({route, handler});
       export class NavigationRoute { constructor(handler, options) { this.handler=handler; this.options=options; } }
     `, loader: 'js' }))
   } }],
@@ -56,11 +60,25 @@ test('root and chain-prefixed refreshes use the same release shell, while assets
   try {
     await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`)
     const f = globalThis.swFixture
-    listeners.install?.({waitUntil(){}})
-    assert.equal(skips,0,'a new release must wait instead of taking over an open wallet session')
+    const event = { waitUntil(promise) { this.done = promise } }
+    f.download = Promise.reject(Error('invalid chunk'))
+    listeners.install(event)
+    await assert.rejects(event.done, /invalid chunk/)
+    assert.equal(skips, 0)
+    f.download = Promise.resolve()
+    listeners.install(event)
+    assert.equal(skips, 0, 'wait for the complete download')
+    await event.done
+    assert.equal(skips, 1)
     assert.equal(f.cacheDetails.prefix, 'tagai-validated-v1')
-    assert.equal(f.routes.length, 1)
-    const route = f.routes[0]
+    assert.equal(f.routes.length, 3)
+    const route = f.routes[1].route
+    const matches = (path, sameOrigin = true) => f.routes[2].route({ sameOrigin, url: new URL(request(path).url) })
+    assert.equal(matches('/assets/ProfileView-Df4OvJez.js'), true)
+    assert.equal(matches('/assets/ProfileView-Df4OvJez.js', false), false)
+    for (const path of ['/index.html', '/assets/app.js', '/api/data-abcdefgh.js', '/assets/app-abcdefgh.js?v=1']) {
+      assert.equal(matches(path), false)
+    }
     for (const path of ['/', '/bsc', '/rh', '/bsc/baskets/0x123', '/rh/tag-detail/TAG?referee=alice']) {
       assert.equal(route.options.denylist.some(rule => rule.test(path)), false)
       assert.equal(await route.handler({ request: request(path) }), 'release-A')
@@ -73,8 +91,81 @@ test('root and chain-prefixed refreshes use the same release shell, while assets
     delete globalThis.swFixture
   }
 })
-test('release updates cannot force page reloads or opt into auto-update',()=>{
-  assert.doesNotMatch(readFileSync('src/main.ts','utf8'),/location\.reload|controllerchange/)
+test('upgrading legacy caches retains only the previous release alongside the current one', async () => {
+  const scope = 'https://tagai.fun/'
+  const keys = new Map()
+  const cache = {
+    keys: async () => [...keys.keys()].map(url => new Request(url)),
+    match: async key => keys.get(key)?.clone(),
+    put: async (key, value) => keys.set(key, value),
+    delete: async req => keys.delete(req.url),
+  }
+  const chunk = v => scope + 'assets/main-' + v.repeat(8) + '.js'
+  const shell = v => scope + 'index.html?__WB_REVISION__=' + v
+  function install(v) {
+    const urls = [chunk(v), shell(v)]
+    for (const url of urls) keys.set(url, new Response(v))
+    return new Map(urls.map(url => [url, url]))
+  }
+  install('a')
+  await pruneReleases(cache, install('b'), scope)
+  assert.ok(keys.has(chunk('a')))
+  assert.ok(!keys.has(shell('a')))
+  install('x') // partial, never activated
+  await pruneReleases(cache, install('c'), scope)
+  assert.ok(!keys.has(chunk('x')))
+  assert.ok(!keys.has(chunk('a')))
+  assert.ok(keys.has(chunk('b')))
+  assert.ok(!keys.has(shell('b')))
+  assert.ok(keys.has(shell('c')) && keys.has(chunk('c')))
+})
+
+test('updates never force navigation of open forms or wallet sessions', () => {
+  for (const path of ['src/main.ts', 'public/sw.js', 'src/service-worker/updates.ts']) {
+    assert.doesNotMatch(readFileSync(path, 'utf8'), /location\.reload|\.navigate\(/)
+  }
   assert.match(readFileSync('vite.config.ts','utf8'),/registerType:\s*'prompt'/)
-  assert.doesNotMatch(readFileSync('public/sw.js','utf8'),/self\.skipWaiting\(/)
+})
+
+test('first install stays quiet, background changes notify on return, and checks are throttled', async () => {
+  const client = await build({
+    entryPoints: ['src/service-worker/updates.ts'], bundle: true, write: false,
+    format: 'esm', define: { 'import.meta.env.PROD': 'true' },
+    plugins: [{ name: 'notifications', setup(builder) {
+      builder.onResolve({ filter: /^(element-plus|@\/lang)$/ }, args => ({ path: args.path, namespace: 'mock' }))
+      builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({
+        contents: 'export const ElNotification = () => notices++; export default {global:{t:key=>key}}'
+      }))
+    }}],
+    banner: { js: `
+      export let notices = 0, checks = 0, now = 0;
+      export const advance = () => now += 300000;
+      const Date = { now: () => now }, location = { protocol: 'https:' };
+      export const workers = Object.assign(new EventTarget(), {
+        getRegistration: async () => ({update: () => {checks++}})
+      });
+      const navigator = {serviceWorker: workers, onLine: true};
+      export const document = new EventTarget();
+      const window = Object.assign(new EventTarget(), {setInterval(){}});
+    ` }
+  })
+  const page = await import(`data:text/javascript;base64,${Buffer.from(client.outputFiles[0].text).toString('base64')}`)
+  page.watchForUpdates()
+  const activate = () => {
+    page.workers.controller = {}
+    page.workers.dispatchEvent(new Event('controllerchange'))
+  }
+  activate()
+  assert.equal(page.notices, 0)
+  page.document.hidden = true
+  page.advance()
+  activate()
+  await Promise.resolve()
+  assert.equal(page.notices, 0)
+  assert.equal(page.checks, 0)
+  page.document.hidden = false
+  for (let i = 0; i < 2; i++) page.document.dispatchEvent(new Event('visibilitychange'))
+  await Promise.resolve()
+  assert.equal(page.notices, 1)
+  assert.equal(page.checks, 1)
 })

@@ -1,27 +1,39 @@
 import { setCacheNameDetails } from 'workbox-core'
-import { addPlugins, precacheAndRoute, cleanupOutdatedCaches, createHandlerBoundToURL } from 'workbox-precaching'
+import { PrecacheController, PrecacheRoute, cleanupOutdatedCaches } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
-import { validatedPrecachePlugin, navigationDenylist } from '../src/service-worker/precachePolicy.js'
+import { validatedPrecachePlugin, navigationDenylist, usablePrecacheResponse, isReleaseAsset, pruneReleases } from '../src/service-worker/precachePolicy.js'
 
-// Start a fresh precache once: older caches may contain HTML under JS URLs.
-// Preserve the default scope suffix so Workbox can clean up only old precaches
-// belonging to this service worker after the validated install succeeds.
+// Reuse the validated cache so upgrades only download changed assets.
 setCacheNameDetails({ prefix: 'tagai-validated-v1' })
-addPlugins([validatedPrecachePlugin])
+const release = new PrecacheController({ plugins: [validatedPrecachePlugin] })
+release.addToCacheList(self.__WB_MANIFEST)
 cleanupOutdatedCaches()
-precacheAndRoute(self.__WB_MANIFEST)
 
-// /, /bsc, /rh and deep links must boot the same release as its cached chunks.
-// Previously only / used the precached index; deep links fetched a newer shell
-// from the network while an older worker still controlled their asset requests.
-registerRoute(new NavigationRoute(createHandlerBoundToURL('/index.html'), {
+self.addEventListener('install', event => {
+  // A failed or incomplete download must leave the working release in control.
+  event.waitUntil(release.install(event).then(() => self.skipWaiting()))
+})
+
+self.addEventListener('activate', event => {
+  // Replace Workbox's immediate removal of all old chunks with one release
+  // of overlap. Claiming clients does not navigate or reload open pages.
+  event.waitUntil(self.clients.claim())
+  event.waitUntil(self.caches.open(release.strategy.cacheName).then(cache =>
+    pruneReleases(cache, release.getURLsToCacheKeys(), self.registration.scope)
+  ))
+})
+
+registerRoute(new PrecacheRoute(release))
+registerRoute(new NavigationRoute(release.createHandlerBoundToURL('/index.html'), {
   denylist: navigationDenylist,
 }))
 
-// Keep an open page and its cached chunks on the same release. A new worker
-// waits until the old release's tabs close; never interrupt wallet confirmations
-// or forms by taking control and forcing a page reload during a deployment.
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim())
-})
+// Old tabs can still lazy-load their own fingerprinted modules. Never fall
+// back to an old HTML shell, an API response or another origin's cache.
+registerRoute(
+  ({ sameOrigin, url }) => sameOrigin && isReleaseAsset(url),
+  async ({ request }) => {
+    const cache = await self.caches.open(release.strategy.cacheName)
+    return usablePrecacheResponse(request, await cache.match(request)) || fetch(request)
+  },
+)

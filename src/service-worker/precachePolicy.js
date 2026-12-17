@@ -27,3 +27,23 @@ export const navigationDenylist = [
   /^\/(?:assets|api|downloads|app-updates|\.well-known)(?:\/|$)/,
   /^\/[^/?]+\.(?:html|js|css|json|webmanifest|ico|png|svg|txt|xml)(?:\?|$)/,
 ]
+
+export function isReleaseAsset(url) {
+  return !url.search && /^\/assets\/[^/]+-[\w-]{8}\.(?:m?js|css)$/.test(url.pathname)
+}
+
+// Store the active asset list inside this scoped precache. On the first
+// migration there is no list yet, so keep the legacy hashed chunks once.
+export async function pruneReleases(cache, urlsToKeys, scope) {
+  const marker = new URL('__tagai_active_assets__', scope).href
+  const saved = await cache.match(marker)
+  const previous = saved && new Set(await saved.json())
+  const current = new Set(urlsToKeys.values())
+  const assets = [...current].filter(key => isReleaseAsset(new URL(key)))
+  for (const request of await cache.keys()) {
+    if (request.url === marker || current.has(request.url)) continue
+    if (previous ? previous.has(request.url) : isReleaseAsset(new URL(request.url))) continue
+    await cache.delete(request)
+  }
+  await cache.put(marker, Response.json(assets))
+}
