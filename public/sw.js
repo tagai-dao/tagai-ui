@@ -1,3 +1,4 @@
+import { installRelease } from '../src/service-worker/installRelease.js'
 import { setCacheNameDetails } from 'workbox-core'
 import { PrecacheController, PrecacheRoute, cleanupOutdatedCaches } from 'workbox-precaching'
 import { NavigationRoute, registerRoute } from 'workbox-routing'
@@ -6,12 +7,13 @@ import { validatedPrecachePlugin, navigationDenylist, usablePrecacheResponse, is
 // Reuse the validated cache so upgrades only download changed assets.
 setCacheNameDetails({ prefix: 'tagai-validated-v1' })
 const release = new PrecacheController({ plugins: [validatedPrecachePlugin] })
-release.addToCacheList(self.__WB_MANIFEST)
+const manifest = self.__WB_MANIFEST
+release.addToCacheList(manifest)
 cleanupOutdatedCaches()
 
 self.addEventListener('install', event => {
   // A failed or incomplete download must leave the working release in control.
-  event.waitUntil(release.install(event).then(() => self.skipWaiting()))
+  event.waitUntil(installRelease(release, manifest, event).then(() => self.skipWaiting()))
 })
 
 self.addEventListener('activate', event => {
