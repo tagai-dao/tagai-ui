@@ -51,6 +51,10 @@ async function request(action: string, params: object = {}) {
   if (!current()) throw new Error('SESSION')
   const result: any = await post(BACKEND_API_URL + '/register/steem', { action, twitterId, ...params },
     { refreshAuth: false, 'axios-retry': { retries: 0 }, headers: { 'X-Chain-Id': String(chainId) } })
+    .catch(e => {
+      if (e?.status === 401) throw new Error('SESSION')
+      throw e
+    })
   if (!current()) throw new Error('SESSION')
   if (result?.c !== 0) throw new Error(result?.m || 'UNAVAILABLE')
   return result.d
@@ -59,6 +63,7 @@ async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  let stage: 'challenge' | 'sign' | 'save' | undefined
   try {
     if (action === 'identify') {
       const pub = postingPublic(wif.value)
@@ -69,8 +74,11 @@ async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
       return
     }
     if (action === 'save') {
+      stage = 'challenge'
       const { nonce } = await request('challenge')
+      stage = 'sign'
       const proof = await signLink(wif.value, twitterId, selected.value, nonce, votes.value, posts.value)
+      stage = 'save'
       state.value = await request(action, proof)
     } else {
       state.value = await request(action, { name: state.value?.name })
@@ -82,6 +90,7 @@ async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
     if (action !== 'status') close(action === 'save')
   } catch (e) {
     const messages: Record<string, string> = {
+      SESSION: tr('TagAI 登录已过期，请重新登录后重试。', 'Your TagAI session expired. Sign in again and retry.'),
       INVALID: tr('请检查 Posting 私钥及账号。密钥必须能独立签名，且不能兼作其他权限。', 'Check your posting key and account. Use a dedicated key with sufficient weight.'),
       MANUAL: tr('未能自动识别，请补充 Steem 用户名。', 'Enter your Steem username to look up this key.'),
       RPC: tr('Steem 节点暂不可用，请补充用户名或重试。', 'Steem is unavailable. Enter a username or retry.'),
@@ -89,7 +98,14 @@ async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
       EXPIRED: tr('验证已过期，请重新确认。', 'Verification expired. Confirm again.'),
       SYNC_DISABLED: tr('自动同步暂不可用。', 'Automatic sync is unavailable.')
     }
-    error.value = messages[e instanceof Error ? e.message : ''] || tr('操作失败，请稍后重试。', 'Could not complete this action. Retry later.')
+    const fallback = {
+      challenge: tr('无法发起 Steem 绑定验证，请稍后重试。', 'Could not start Steem verification. Try again later.'),
+      sign: tr('本机未能完成 Steem 签名，请检查 Posting 私钥。', 'Could not sign on this device. Check your Steem posting key.'),
+      save: tr('暂时无法确认 Steem 绑定结果。请重新打开「我的 → Steem」查看状态，再决定是否重试。',
+        'Could not confirm the Steem link. Reopen Profile → Steem to check its status before retrying.')
+    }
+    error.value = messages[e instanceof Error ? e.message : ''] ||
+      (stage ? fallback[stage] : tr('操作失败，请稍后重试。', 'Could not complete this action. Retry later.'))
   } finally { busy.value = false }
 }
 onMounted(() => run('status'))
