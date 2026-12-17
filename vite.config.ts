@@ -79,17 +79,25 @@ export default defineConfig( (): any => {
           // Only the installing worker uses this optional transport bundle.
           manifestTransforms: [async entries => {
             const scripts = entries.filter(e => !e.revision && !e.integrity &&
-              /^assets\/[^/]+-[\w-]{8}\.js$/.test(e.url) && e.size <= 64 * 1024)
-            const chunks = await Promise.all(scripts.map(async e =>
-              [e.url, await readFile(resolve(outputDir, e.url), 'utf8')] as const))
-            const json = JSON.stringify(Object.fromEntries(chunks))
+              /^assets\/[^/]+-[\w-]{8}\.js$/.test(e.url))
+            const small: Record<string, string> = {}
+            const metadata = new Map<string, { sha256: string, refs: string[], packed?: boolean }>()
+            for (const script of scripts) {
+              const bytes = await readFile(resolve(outputDir, script.url))
+              const source = bytes.toString('utf8')
+              const sha256 = createHash('sha256').update(bytes).digest('base64')
+              const refs = [...new Set(Array.from(source.matchAll(/-([\w-]{8})\.js\b/g), m => m[1]))]
+              const packed = bytes.length <= 64 * 1024
+              if (packed) small[script.url] = source
+              metadata.set(script.url, { sha256, refs, packed: packed || undefined })
+            }
+            const json = JSON.stringify(small)
             const digest = createHash('sha256').update(json).digest()
             const url = 'assets/pwa-' + digest.toString('hex').slice(0, 24) + '.json'
             await writeFile(resolve(outputDir, url), json)
             const pack = { url, integrity: 'sha256-' + digest.toString('base64') }
-            const packed = new Set(scripts)
             return { manifest: entries.map(e => e.url === 'index.html' ? { ...e, pack }
-              : packed.has(e) ? { ...e, packed: true } : e), warnings: [] }
+              : { ...e, ...metadata.get(e.url) }), warnings: [] }
           }],
           globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html', 'assets/distribution-pay.html', 'assets/studio-privy-pay.html', 'assets/studio-token.html', 'assets/studio-nutbox.html', 'assets/studio-draw.html'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024

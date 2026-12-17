@@ -217,3 +217,15 @@ test('precache pack, fallback and bounded Workbox downloads', async t => {
   assert.equal(peak, 8)
   assert.equal(active, 0)
 })
+
+test('local reuse requires a byte-for-byte match after updating dependency fingerprints', async () => {
+  const { reuseScript } = await import('../src/service-worker/installRelease.js')
+  const { createHash } = await import('node:crypto')
+  const old = 'import "./api-aaaaaaaa.js";import "./view-bbbbbbbb.js";import("./api-aaaaaaaa.js")'
+  const next = old.replaceAll('aaaaaaaa', 'cccccccc').replace('bbbbbbbb', 'dddddddd')
+  const entry = { refs: ['cccccccc', 'dddddddd'], sha256: createHash('sha256').update(next).digest('base64') }
+  assert.equal(await reuseScript(old, entry), next)
+  assert.equal(await reuseScript(old + ' ', entry), undefined)
+  assert.equal(await reuseScript(old, { ...entry, refs: entry.refs.slice().reverse() }), undefined)
+  assert.equal(await reuseScript('not the original script', entry), undefined)
+})
