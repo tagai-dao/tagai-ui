@@ -362,7 +362,9 @@ watch(() => [route.fullPath, comStore.currentSelectedCommunity?.tick, accStore.g
   }
   if (String(route.params.id).toLowerCase() !== comStore.currentSelectedCommunity?.tick?.toLowerCase() ||
       openedGameShare === route.fullPath || checkingTweet.value) return
-  gameShareText.value = game
+  gameShareText.value = gameShare === 'interaction' && String(route.params.id).toUpperCase() === 'AIPRO'
+    ? `#TagAI #AIPRO\n${game}`
+    : game
   if (gameShare === 'trade') await checkTweet()
   else await onTweetType(CurationType.TWEET)
   if (showModal.value) openedGameShare = route.fullPath
