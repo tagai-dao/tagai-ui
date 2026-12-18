@@ -6,7 +6,7 @@ import { useChainStore } from '@/stores/chain'
 import { useModalStore } from '@/stores/common'
 import { BACKEND_API_URL } from '@/config'
 import { post } from '@/apis/axios'
-import { postingPublic, signLink } from '@/utils/steemLink'
+import { signLink } from '@/utils/steemLink'
 import RegisterSteem from './RegisterSteem.vue'
 
 const { locale } = useI18n()
@@ -22,14 +22,14 @@ const registering = ref(false)
 const busy = ref(false)
 const error = ref('')
 const wif = ref('')
-const manual = ref('')
-const names = ref<string[]>([])
-const selected = ref('')
+const username = ref('')
+const checkedName = ref('')
 const votes = ref(false)
 const posts = ref(false)
 const removing = ref(false)
 const state = ref<{name: string, linked: boolean, votes: boolean, posts: boolean, canSync: boolean}>()
 const legacy = computed(() => state.value?.name && !state.value.linked)
+const postingAccount = computed(() => state.value?.name || checkedName.value)
 let mounted = true
 function current() {
   return mounted && modal.modalVisible && account.isSessionCurrent(version) &&
@@ -40,6 +40,11 @@ function close(proceed = false) {
   wif.value = ''
   modal.setModalVisible(false)
   if (proceed) resume?.()
+}
+function changeUsername() {
+  checkedName.value = ''
+  wif.value = ''
+  error.value = ''
 }
 watch([() => account.getAccountInfo?.twitterId, () => account.sessionVersion, () => chain.activeChainId], () => {
   wif.value = ''
@@ -59,25 +64,25 @@ async function request(action: string, params: object = {}) {
   if (result?.c !== 0) throw new Error(result?.m || 'UNAVAILABLE')
   return result.d
 }
-async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
+async function run(action: 'status' | 'checkName' | 'save' | 'unlink') {
   if (busy.value) return
   busy.value = true
   error.value = ''
   let stage: 'challenge' | 'sign' | 'save' | undefined
   try {
-    if (action === 'identify') {
-      const pub = postingPublic(wif.value)
-      if (!pub) throw new Error('INVALID')
-      const result = await request(action, { pub, name: state.value?.name || manual.value.trim().replace(/^@/, '').toLowerCase() })
-      names.value = result.names
-      selected.value = result.names.length === 1 ? result.names[0] : ''
+    if (action === 'checkName') {
+      const name = username.value.trim().replace(/^@/, '').toLowerCase()
+      const result = await request(action, { name })
+      checkedName.value = result.name
       return
     }
     if (action === 'save') {
+      const name = postingAccount.value
+      if (!name) return
       stage = 'challenge'
       const { nonce } = await request('challenge')
       stage = 'sign'
-      const proof = await signLink(wif.value, twitterId, selected.value, nonce, votes.value, posts.value)
+      const proof = await signLink(wif.value, twitterId, name, nonce, votes.value, posts.value)
       stage = 'save'
       state.value = await request(action, proof)
     } else {
@@ -92,8 +97,9 @@ async function run(action: 'status' | 'identify' | 'save' | 'unlink') {
     const messages: Record<string, string> = {
       SESSION: tr('TagAI 登录已过期，请重新登录后重试。', 'Your TagAI session expired. Sign in again and retry.'),
       INVALID: tr('请检查 Posting 私钥及账号。密钥必须能独立签名，且不能兼作其他权限。', 'Check your posting key and account. Use a dedicated key with sufficient weight.'),
-      MANUAL: tr('未能自动识别，请补充 Steem 用户名。', 'Enter your Steem username to look up this key.'),
-      RPC: tr('Steem 节点暂不可用，请补充用户名或重试。', 'Steem is unavailable. Enter a username or retry.'),
+      INVALID_NAME: tr('请输入有效的 Steem 用户名。', 'Enter a valid Steem username.'),
+      NAME_TAKEN: tr('该 Steem 账号已绑定其他 TagAI 账号或正在注册，请使用其他账号。', 'This Steem account is linked to another TagAI account or awaiting registration. Use another account.'),
+      RPC: tr('Steem 节点暂不可用，请稍后重试。', 'Steem is unavailable. Try again later.'),
       CONFLICT: tr('账号已关联或正在注册，请先核对原账户。', 'Account linked or registration pending. Check your original account.'),
       EXPIRED: tr('验证已过期，请重新确认。', 'Verification expired. Confirm again.'),
       SYNC_DISABLED: tr('自动同步暂不可用。', 'Automatic sync is unavailable.')
@@ -129,22 +135,23 @@ onMounted(() => run('status'))
         <button class="primary" :disabled="busy" @click="run('unlink')">{{ tr('确认解除绑定', 'Confirm unlink') }}</button>
         <button :disabled="busy" @click="removing = false">{{ tr('取消', 'Cancel') }}</button>
       </template>
+      <form v-else-if="!postingAccount" class="name-step" @submit.prevent="run('checkName')">
+        <label>{{ tr('Steem 用户名', 'Steem username') }}
+          <input v-model.trim="username" autocomplete="off" autocapitalize="off" :spellcheck="false"
+            :disabled="busy" placeholder="@username" @input="error = ''" />
+        </label>
+        <button type="submit" class="primary" :disabled="busy || !username">{{ tr('下一步', 'Next') }}</button>
+      </form>
       <template v-else>
+        <div v-if="!state.linked" class="account-step">
+          <strong>@{{ postingAccount }}</strong>
+          <button :disabled="busy" @click="changeUsername">{{ tr('修改用户名', 'Change username') }}</button>
+        </div>
         <label>{{ state.linked ? tr('修改授权或换密钥时重新验证', 'Verify to change access or rotate key') : 'Private Posting Key' }}
           <input v-model.trim="wif" type="password" autocomplete="new-password" autocapitalize="off" :spellcheck="false" :disabled="busy"
-            placeholder="Private Posting Key" @input="names = []; selected = ''" />
+            placeholder="Private Posting Key" @input="error = ''" />
         </label>
         <p>{{ tr('仅绑定时私钥留在本机。请勿输入主密码、Owner、Active 或 Memo 密钥。', 'Link only keeps your key on device. Never enter your master password, Owner, Active or Memo key.') }}</p>
-        <template v-if="!names.length">
-          <input v-if="!state.name" v-model="manual" :disabled="busy" :placeholder="tr('Steem 用户名（可选）', 'Steem username (optional)')" />
-          <button class="primary" :disabled="busy || !wif" @click="run('identify')">{{ tr('识别账号', 'Find account') }}</button>
-        </template>
-        <template v-else>
-          <select v-model="selected" :disabled="busy" aria-label="Steem">
-            <option disabled value="">{{ tr('请选择账号', 'Choose account') }}</option>
-            <option v-for="name in names" :key="name" :value="name">@{{ name }}</option>
-          </select>
-        </template>
         <fieldset :disabled="busy || !state.canSync">
           <label><input type="checkbox" v-model="votes" /> {{ tr('同步新点赞和策展投票', 'Sync new likes and votes') }}</label>
           <label><input type="checkbox" v-model="posts" /> {{ tr('同步新帖子和策展评论', 'Sync new posts and curation replies') }}</label>
@@ -152,7 +159,7 @@ onMounted(() => run('status'))
         <p v-if="!state.canSync">{{ tr('自动同步暂不可用，可仅绑定。', 'Sync unavailable. Link only is available.') }}</p>
         <p v-if="votes || posts">{{ tr('开启同步将上传 Posting 私钥，由 TagAI 加密保存并代签。', 'Sync uploads your posting key for encrypted storage and automatic signing by TagAI.') }}</p>
         <p>{{ tr('绑定已有账号后，同步的帖子和评论的作者收益 100% 归你。', 'With an existing account, you keep 100% of author rewards on synced posts and replies.') }}</p>
-        <button v-if="names.length" class="primary" :disabled="busy || !selected" @click="run('save')">
+        <button class="primary" :disabled="busy || !wif" @click="run('save')">
           {{ votes || posts ? tr('确认并授权同步', 'Confirm and allow sync') : tr('仅绑定，不同步', 'Link without sync') }}
         </button>
         <button v-if="state.linked" :disabled="busy" @click="wif = ''; removing = true">{{ tr('解除绑定', 'Unlink') }}</button>
@@ -167,14 +174,16 @@ onMounted(() => run('status'))
 
 <style scoped>
 .steem-link { display:grid; gap:14px; color:var(--el-text-color-primary); padding:8px; }
-header,.tabs { display:flex; justify-content:space-between; align-items:center; }
+header,.tabs,.account-step { display:flex; justify-content:space-between; align-items:center; }
+.name-step { display:grid; gap:14px; }
+.account-step button { color:#df6700; }
 header { font-size:21px; }
 header button { font-size:26px; width:36px; }
 .tabs { background:var(--el-fill-color-light); border-radius:24px; }
 .tabs>* { flex:1; padding:10px 3px; text-align:center; }
 .tabs b,.primary { background:linear-gradient(110deg,#ff7900,#ff9d44); color:white; border-radius:24px; }
 .primary { min-height:44px; font-weight:600; }
-input:not([type=checkbox]),select { width:100%; background:transparent; border:1px solid var(--el-border-color); border-radius:12px; padding:12px; margin-top:5px; }
+input:not([type=checkbox]) { width:100%; background:transparent; border:1px solid var(--el-border-color); border-radius:12px; padding:12px; margin-top:5px; }
 fieldset { display:grid; gap:10px; accent-color:#ff7900; }
 p { color:var(--el-text-color-secondary); font-size:13px; line-height:1.5; }
 a { color:#df6700; font-weight:600; overflow-wrap:anywhere; }
