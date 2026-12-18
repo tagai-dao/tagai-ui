@@ -284,27 +284,22 @@ onMounted(() => {
           <img v-else class="w-4 h-4 min-w-4" src="~@/assets/icons/icon-logout.svg" alt="">
         </button>
       </div>
-      <button v-if="steemLinkReady" type="button"
-        class="mt-3 flex w-full items-center justify-between rounded-xl border px-4 py-3 text-sm"
-        @click="useModalStore().setModalVisible(true, GlobalModalType.Register)">
-        <strong>Steem</strong>
-        <span class="text-orange-500">{{ accStore.getAccountInfo.steemId ? '@' + accStore.getAccountInfo.steemId :
-          ($i18n.locale.startsWith('zh') ? '绑定或注册' : 'Link or register') }} ›</span>
-      </button>
-      <div v-if="accStore.getAccountInfo.farcasterName && accStore.getAccountInfo.isAuthFarcaster" class="pl-14 flex justify-start items-center gap-3a mt-2">
-        <img class="w-4 h-4" src="~@/assets/icons/icon-farcaster.svg" alt="">
-        <div class="ml-2 text-sm">
-          {{ accStore.getAccountInfo.farcasterName }}
+      <div v-if="steemLinkReady || (accStore.getAccountInfo.farcasterName && accStore.getAccountInfo.isAuthFarcaster)"
+           class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 pl-14">
+        <button v-if="steemLinkReady" type="button"
+                class="inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-line bg-surface-2 px-3 py-1 text-left text-sm transition-colors hover:border-orange-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-orange-normal"
+                @click="useModalStore().setModalVisible(true, GlobalModalType.Register)">
+          <span class="shrink-0 font-semibold text-content">Steem</span>
+          <span class="profile-steem-name text-orange-normal">{{ accStore.getAccountInfo.steemId ? '@' + accStore.getAccountInfo.steemId :
+            ($i18n.locale.startsWith('zh') ? '绑定或注册' : 'Link or register') }}</span>
+          <i-ep-arrow-right class="h-3 w-3 shrink-0 text-grey-8d" aria-hidden="true" />
+        </button>
+        <div v-if="accStore.getAccountInfo.farcasterName && accStore.getAccountInfo.isAuthFarcaster"
+             class="flex min-w-0 max-w-full items-center gap-2 text-sm">
+          <img class="h-4 w-4 shrink-0" src="~@/assets/icons/icon-farcaster.svg" alt="Farcaster">
+          <span class="truncate">{{ accStore.getAccountInfo.farcasterName }}</span>
         </div>
       </div>
-      <!-- <div v-else class="flex pl-14 justify-start items-center gap-3a mt-2 ">
-        <button @click="useModalStore().setModalVisible(true, GlobalModalType.Register)" class="bg-gradient-primary flex items-center px-2 py-1 rounded-full">
-          <img class="w-4 h-4 mr-2" src="~@/assets/icons/icon-farcaster.svg" alt="">
-          <span class="text-white text-sm">
-            {{$t('profileView.bindFacaster')}}
-          </span>
-        </button>
-      </div> -->
     </div>
     
     <ProfileFinancePanel :twitter-id="accStore.getAccountInfo.twitterId"
@@ -422,5 +417,8 @@ onMounted(() => {
 </template>
 
 <style scoped>
-
+.profile-steem-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 </style>
