@@ -182,6 +182,7 @@ export type FeedTokenSheetAsset = {
 }
 
 export type Account = {
+  accountId?: string;
   twitterId: string;
   twitterName: string;
   twitterUsername: string;

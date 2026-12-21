@@ -25,6 +25,7 @@ import { useChainStore } from "@/stores/chain";
 import ProfileFinancePanel from '@/components/profile/ProfileFinancePanel.vue'
 import { useProfileScroll } from '@/composables/useProfileScroll'
 import { isGoogleAccountId } from '@/utils/userProfile'
+import RelationshipPanel from './RelationshipPanel.vue'
 
 const accStore = useAccountStore()
 const ipshareStore = useIpshareData()
@@ -144,6 +145,7 @@ watch(userEthAddr, (addr) => {
 })
 
 watch(() => route.params.username, async (key, _, onCleanup) => {
+  userInfo.value=null
   if (typeof key !== 'string' || !key) {
     router.replace('/')
     return;
@@ -178,12 +180,13 @@ watch(() => route.params.username, async (key, _, onCleanup) => {
       </div>
       <div class="pl-14 flex justify-between items-center gap-3a mt-2">
         <div class="flex-1 flex items-center flex-wrap gap-4">
-          <span>{{ userInfo?.followings }} {{ $t('profileView.followings') }}</span>
+          <span>X · {{ userInfo?.followings }} {{ $t('profileView.followings') }}</span>
           <span>{{ userInfo?.followers }} {{ $t('profileView.followers') }}</span>
         </div>
       </div>
     </div>
 
+    <RelationshipPanel v-if="chainStore.activeChainId===56&&userInfo?.accountId" :account-id="userInfo.accountId" embedded/>
     <ProfileFinancePanel :twitter-id="userInfo?.twitterId" :username="userInfo?.twitterUsername">
       <template #ipshare>
       <div v-if="userEthAddr && isCreatedIPshare">
