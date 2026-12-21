@@ -15,6 +15,9 @@ import { useRouter } from 'vue-router';
 import { BACKEND_API_URL } from '@/config';
 import TradeCurationBadge from '@/components/feed/TradeCurationBadge.vue'
 import CommunityTradeCard from '@/components/feed/CommunityTradeCard.vue'
+import GameCard from './GameCard.vue'
+import { gamePost, findPostGame, type CommunityGame } from '@/apis/communityGames'
+import { useChainStore } from '@/stores/chain'
 import AccountOriginBadges from '@/components/common/AccountOriginBadges.vue'
 import SafeAvatar from '@/components/common/SafeAvatar.vue'
 import type { AccountOrigin } from '@/assets/externalSourceLogos'
@@ -32,7 +35,18 @@ const props = defineProps({
   hideCommunityHashtag: {type: Boolean, default: false},
   textOnly: {type: Boolean, required: false, default: false}
 })
+const chain = useChainStore()
+const game = ref<CommunityGame>()
+watch([() => chain.activeChainId, () => props.tweet.tweetId, () => props.textOnly], async ([id, postId, textOnly], _, invalidate) => {
+  game.value = undefined
+  if (id !== 56 || textOnly || !gamePost.test(postId)) return
+  let active = true
+  invalidate(() => { active = false })
+  const detail = await findPostGame(postId)
+  if (active && detail?.tick === props.tweet.tick) game.value = detail
+}, { immediate: true })
 const showXOriginalLink = computed(() => {
+  if (gamePost.test(props.tweet.tweetId)) return false
   if (props.tweet.accountType == 0 || props.tweet.externalContentType === 'x_callout') return true
 
   // Compatibility for X callouts returned by older endpoints which do not yet
@@ -226,7 +240,7 @@ onUnmounted(() => {
 
       </div>
       <div class="flex-1 overflow-hidden flex flex-col gap-3 mt-3">
-        <div class="pl-12">
+        <div v-if="game?.rootPostId !== tweet.tweetId" class="pl-12">
           <div @click.stop="clickContent"
                class="cursor-pointer text-base tracking-0.2 z-0">
             <a v-if="isIgnoreAccount" :href="steemUrl" class="text-blue-500 break-all z-0" target="_blank">{{''}}</a>
@@ -257,10 +271,11 @@ onUnmounted(() => {
             </video>
         </div>
         <div v-if="!textOnly" class="px-3 md:pl-12">
+          <GameCard v-if="game && !isIgnoreAccount" class="mb-3" :game="game" />
           <!--       foreign page -->
           <!-- commerce 分享已有代币卡 / 预测卡，隐藏冗余的 tagai.fun 链接预览卡 -->
           <LinkPreview @click.stop="clickLinkView()" class="cursor-pointer"
-                       v-if="showPageInfo && !isIgnoreAccount && !tweet.commerceId" :pageInfo="tweet.pageInfo ?? ''" />
+                       v-if="!game && showPageInfo && !isIgnoreAccount && !tweet.commerceId" :pageInfo="tweet.pageInfo ?? ''" />
           <!--       retweet  -->
           <QuoteTweet class="mt-10px" @click.stop="clickRetweetView()"
                       v-if="tweet.retweetInfo && tweet.retweetInfo.length > 10 && !isIgnoreAccount"
@@ -284,7 +299,7 @@ onUnmounted(() => {
           <slot name="tweet-trade"></slot>
           <slot name="tweet-mint"></slot>
           <CommunityTradeCard v-if="tweet.tick && tweet.token" :tweet="tweet" :historical="historicalMetrics" @open-details="emit('openTokenDetails', $event)" />
-          <slot name="tweet-action-bar"></slot>
+          <slot v-if="!gamePost.test(tweet.tweetId)" name="tweet-action-bar"></slot>
         </div>
       </div>
     </div>

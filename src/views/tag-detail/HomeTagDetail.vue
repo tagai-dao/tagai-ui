@@ -27,6 +27,8 @@ import CreateBlinkModal from '@/components/common/CreateBlinkModal.vue'
 import CreateTweetModal from "@/components/common/CreateTweetModal.vue";
 import CreateSpaceModal from "@/components/common/CreateSpaceModal.vue";
 import CommunityMiniTagIndex from "@/views/tag-detail/communityMiniTags/Index.vue";
+import CommunityGames from './CommunityGames.vue'
+import { getGames } from '@/apis/communityGames'
 import { useCurationStore } from "@/stores/curation";
 import { formatAmount, formatPrice } from "@/utils/helper";
 import { TotalSupply, SocialSupply, BondingCurveSupply, ListSupply, PUMP9_VERSION, PUMP11_VERSION } from '@/config'
@@ -81,14 +83,17 @@ const predictionEnabled = computed(() => chainStore.deployment.features.predicti
 const tabOptions = computed(() => [
   { label: 'Feed', key: 'content' },
   { label: 'Play', key: 'play' },
+  ...(chainStore.activeChainId === 56 ? [{ label: 'gameHub.tags', key: 'activity' }] : []),
   { label: 'Token', key: 'token' },
 ])
+const gamePage = ref<Awaited<ReturnType<typeof getGames>>>()
 const playTabOptions = computed(() => [
   ...(isV13Token.value ? [{ label: 'v13Page.pools', key: 'lp' }] : []),
   ...(nutboxCommunity.value ? [{ label: 'NFT', key: 'nft' }] : []),
   { label: 'Baskets', key: 'baskets' },
   { label: 'AI', key: 'ai' },
   ...(predictionEnabled.value ? [{ label: 'Predict', key: 'predict' }] : []),
+  ...(gamePage.value?.games.length ? [{ label: 'gameHub.games', key: 'games' }] : []),
 ])
 enum CurationType {
   TWEET,
@@ -116,6 +121,15 @@ const modalStore = useModalStore()
 const tweetTypeRef = ref()
 const route = useRoute()
 const router = useRouter()
+watch([() => route.name, () => route.params.id, () => chainStore.activeChainId], async ([name, tick, chain], _, invalidate) => {
+  gamePage.value = undefined
+  if (name !== 'tag-detail' || chain !== 56 || typeof tick !== 'string') return
+  let current = true
+  invalidate(() => { current = false })
+  // Reuse the first page and do not displace the existing default Play tab.
+  const page = await getGames({ tick }).catch(() => undefined)
+  if (current) gamePage.value = page
+}, { immediate: true })
 const legacyLiquidityActive = computed(() => route.query.tab === 'liquidity')
 const selectTab = (key: string) => {
   if (key === 'play' && activeTab.value !== 'play') {
@@ -167,7 +181,8 @@ watch(
       activeTab.value = 'content'
     }
     if (activeTab.value === 'play' && !legacyPlayTab) {
-      const requestedPlay = typeof queryPlay === 'string' ? queryPlay : activePlayTab.value
+      const requestedPlay = typeof queryPlay === 'string' ? queryPlay :
+        activePlayTab.value === 'games' ? '' : activePlayTab.value
       activePlayTab.value = playTabOptions.value.some((tab) => tab.key === requestedPlay)
         ? requestedPlay
         : (playTabOptions.value[0]?.key ?? 'baskets')
@@ -553,7 +568,9 @@ onBeforeRouteLeave((to, from, next) => {
                 </button>
               </div>
               <div class="min-h-0" :class="activePlayTab === 'ai' ? 'flex-1 overflow-hidden' : ''">
-                <V13TokenPanel v-if="activePlayTab==='lp' && isV13Token" mining/>
+                <CommunityGames v-if="activePlayTab==='games' && gamePage && chainStore.activeChainId===56"
+                  :tick="String(route.params.id)" :page="gamePage" />
+                <V13TokenPanel v-else-if="activePlayTab==='lp' && isV13Token" mining/>
                 <TagNft v-else-if="activePlayTab==='nft' && nutboxCommunity" :community="nutboxCommunity"/>
                 <V13IndexRewards v-else-if="activePlayTab==='baskets' && isV13Token" />
                 <CommunityBaskets
@@ -565,7 +582,7 @@ onBeforeRouteLeave((to, from, next) => {
                 <PredictIndex v-else-if="activePlayTab==='predict' && predictionEnabled"/>
               </div>
             </div>
-            <CommunityMiniTagIndex  v-if="activeTab==='activity'"/>
+            <CommunityMiniTagIndex v-if="activeTab==='activity' && chainStore.activeChainId===56" :tick="String(route.params.id)" />
           </div>
         </div>
         <!-- Teleport 目标保持挂载，避免社区数据异步到达时丢失信息栏。 -->

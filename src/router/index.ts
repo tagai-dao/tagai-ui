@@ -109,6 +109,12 @@ const router = createRouter({
       meta: { tabBar: true, topBar: true, mainMenu: 'tag' }
     },
     {
+      path: '/:chain(bsc)/tag-detail/:id/games/:gameId([a-f0-9]{64})',
+      name: 'game-community',
+      component: () => import('@/views/tag-detail/GameCommunity.vue'),
+      meta: { tabBar: true, topBar: true, mainMenu: 'tag' },
+    },
+    {
       path: `${chainPrefix}/tag-detail/:id/:sellsman?`,
       name: 'tag-detail',
       component: HomeTagDetail,

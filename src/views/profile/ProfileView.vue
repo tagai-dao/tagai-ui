@@ -5,6 +5,8 @@ import TabBlink from "@/views/profile/TabBlink.vue";
 import TabPost from "@/views/profile/TabPost.vue";
 import TabPrediction from "@/views/profile/TabPrediction.vue";
 import TabCreateCoin from "@/views/profile/TabCreateCoin.vue";
+import SavedGames from './SavedGames.vue'
+import { useGameSocial } from '@/stores/gameSocial'
 import TabBlinksTweet from "@/views/profile/TabBlinksTweet.vue";
 import { useAccountStore, useIpshareData } from "@/stores/web3";
 import { useAccount } from "@/composables/useAccount";
@@ -46,8 +48,20 @@ const ipshareStore = useIpshareData()
 const stateStore = useStateStore()
 const chainStore = useChainStore()
 const nativeSymbol = computed(() => chainStore.nativeCurrency.symbol)
-const tabOptions = ['post', 'blinksTweet', 'createCoin']
+const social = useGameSocial()
+const showSavedGames = ref(false)
+watch(() => social.scope, async (_, __, invalidate) => {
+  showSavedGames.value = false
+  if (!social.actor || chainStore.activeChainId !== 56) return
+  // An empty state request checks rollout without reading a user's favorites.
+  let current = true
+  invalidate(() => { current = false })
+  const enabled = await social.request('state', {gameIds:[]}).then(() => true, () => false)
+  if (current) showSavedGames.value = enabled
+}, { immediate:true })
+const tabOptions = computed(() => ['post', 'blinksTweet', 'createCoin', ...(showSavedGames.value ? ['savedGames'] : [])])
 const activeTab = ref('post')
+watch(tabOptions, tabs => { if (!tabs.includes(activeTab.value)) activeTab.value = 'post' })
 const { profileScroller, profileTabs, profileContent } = useProfileScroll(activeTab)
 const { onCopy } = useTools()
 const { profile, replaceEmptyProfile, gotoTwitter, vp, op, updateBalance } = useAccount();
@@ -382,7 +396,7 @@ onMounted(() => {
     <div ref="profileTabs" class="profile-content-tabs" role="tablist" aria-label="Profile content">
       <button v-for="tab of tabOptions" :key="tab"
               role="tab" :aria-selected="tab === activeTab"
-              @click="activeTab=tab">{{$t('profileView.'+tab)}}</button>
+              @click="activeTab=tab">{{$t(tab==='savedGames'?'gameHub.saved':'profileView.'+tab)}}</button>
     </div>
     <div ref="profileContent" class="profile-scroll-content">
       <!-- <TabHoldCoin v-if="activeTab==='holdCoin'"/> -->
@@ -390,6 +404,7 @@ onMounted(() => {
       <TabBlinksTweet v-if="activeTab==='blinksTweet'"/>
       <TabBlink v-if="activeTab==='blink'"/>
       <TabCreateCoin v-if="activeTab==='createCoin'"/>
+      <SavedGames v-if="activeTab==='savedGames' && chainStore.activeChainId===56"/>
     </div>
     
     <!-- IPShare Modals -->
