@@ -54,6 +54,24 @@ export const useGameSocial = defineStore('gameSocial', () => {
     return result
   }
 
+  async function relationship<T>(kind:string,params:object={}):Promise<T> {
+    const current=generation, twitterId=actor.value
+    if(chain.activeChainId!==56||(!twitterId&&!['profile','profiles'].includes(kind)))throw Error('Inactive session')
+    const result=await post(gameApi+'/relationships/'+(twitterId?'user':'public'),
+      {...params,kind,twitterId:twitterId||undefined},
+      {refreshAuth:false,headers:{'X-Chain-Id':'56'},'axios-retry':{retries:0}}) as T & {ok:boolean}
+    if(current!==generation||!result?.ok)throw Error('Relationship request failed')
+    return result
+  }
+  async function economy<T>(kind:string,params:object):Promise<T> {
+    const current=generation, twitterId=actor.value
+    if(chain.activeChainId!==56||(!twitterId&&kind!=='status'))throw Error('Inactive session')
+    const result=await post(gameApi+'/economy/'+(twitterId?'user':'public'),{...params,kind,twitterId:twitterId||undefined},
+      {refreshAuth:false,headers:{'X-Chain-Id':'56'},'axios-retry':{retries:0}}) as T & {ok:boolean}
+    if(current!==generation||!result?.ok)throw Error('Game economy request failed')
+    return result
+  }
+
   function refresh(id:string) {
     if (chain.activeChainId !== 56) return
     if (!pending.size) queueMicrotask(flush)
@@ -98,5 +116,5 @@ export const useGameSocial = defineStore('gameSocial', () => {
       }
     }
   }
-  return {request, refresh, states, busy, errors, toggle, requireUser, scope, actor}
+  return {request, relationship, economy, refresh, states, busy, errors, toggle, requireUser, scope, actor}
 })

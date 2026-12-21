@@ -142,6 +142,12 @@ const router = createRouter({
       meta: { tabBar: true, topBar: true, gotoHome: true, keepAlive: true }
     },
     {
+      path: '/:chain(bsc)/social-user/:accountId([1-9][0-9]{0,19})',
+      name: 'social-user',
+      component: () => import('@/views/profile/SocialProfile.vue'),
+      meta: { tabBar: true, topBar: true }
+    },
+    {
       path: `${chainPrefix}/user/:username`,
       name: 'user',
       component: UserView,

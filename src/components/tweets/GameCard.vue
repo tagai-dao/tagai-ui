@@ -15,7 +15,10 @@ defineProps<{game: CommunityGame, detail?: boolean}>()
       </div>
       <div class="min-w-0">
         <h3 class="font-bold text-lg">{{ game.title }}</h3>
-        <p class="text-grey-64 text-sm">#{{ game.tick }} · {{ $t('gameHub.author') }} @{{ game.url.split('/')[3] }}</p>
+        <p class="text-grey-64 text-sm">#{{ game.tick }} · {{ $t('gameHub.author') }}
+          <RouterLink v-if="game.relationships" class="underline" :to="'/bsc/social-user/'+game.authorId">@{{ game.url.split('/')[3] }}</RouterLink>
+          <span v-else>@{{ game.url.split('/')[3] }}</span>
+        </p>
       </div>
     </div>
     <p v-if="game.description" class="mt-3 whitespace-pre-wrap text-sm" :class="{'line-clamp-3':!detail}">{{ game.description }}</p>

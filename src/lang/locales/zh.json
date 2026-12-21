@@ -1,4 +1,7 @@
 {
+  "gameGrant":{"confirm":"确认允许本游戏使用你发行的 #{tick}（{token}）社交策展池？你可随时撤销。","grant":"授权本游戏使用社区分发","revoke":"撤销游戏分发授权"},
+  "gameEconomy":{"title":"游戏社交经济","active":"社交策展已开启","inactive":"社交策展未开启","pool":"社交策展池","independent":"独立游戏社区","explanation":"喜欢是不消耗 VP 的普通点赞。只有明确的 VP 策展才参与原 PoB 结算；不保证收益，不自动发到 X。","verify":"前往 Play 核验分发资格","issue":"发行游戏 TagCoin","issueHint":"通过现有 TagCoin 发行流程确认交易后，在 Studio 的 Social Distribution 绑定代币，再核验并升级游戏社区。","enable":"开启游戏策展","disable":"关闭新策展","upgrade":"升级为独立社区","upgradeConfirm":"确认将游戏永久升级到 #{tick}（{token}）？发行主帖及历史内容和奖励仍留在原社区，新内容进入新社区，须另外开启策展。","enableConfirm":"确认启用 #{tick}（{token}）的游戏社交策展？分发池：{pool}。仅允许显式 VP 策展。","curate":"VP 策展","curated":"已策展","steem":"VP 策展需要注册或绑定 Steem；普通互动不受影响。","cost":"消耗 {vp} OP + {vp} VP","confirmCurate":"确认策展","contentType":"游戏内容类型","comment":"评论","guide":"攻略","video":"游戏视频","devlog":"开发日志","videoUrl":"HTTPS 视频链接"},
+  "socialGraph": {"title":"TagAI 社交关系","profile":"完整社交主页","followers":"粉丝","following":"关注","friends":"好友","follow":"关注","unfollow":"取消关注","invite":"生成邀请码","revoke":"撤销邀请码","inviteHint":"10 分钟内有效，请私下发送","code":"朋友的邀请码","accept":"接受邀请","remove":"解除好友","unavailable":"社交关系暂不可用","markRead":"标记已读","notice":{"follow":"关注了你","friend":"接受了好友邀请","gameComment":"评论了你的游戏","like":"点赞了帖子","reply":"回复了帖子","quote":"引用了帖子","retweet":"转发了帖子"}},
   "gameHub": {
     "xChecking": "正在检查 X 账号绑定…",
     "xUnbound": "当前 TagAI 账号未绑定 X，无法同步发布到 X。仍可正常发布评论。",

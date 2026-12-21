@@ -6,13 +6,15 @@ import { useAccount } from '@/composables/useAccount'
 import { OP_CONSUME } from '@/config'
 import type { CommunityGame } from '@/apis/communityGames'
 import { useGameSocial } from '@/stores/gameSocial'
+import GameCurate from './GameCurate.vue'
+import type {GameEconomyState} from './GameEconomyPanel.vue'
 
 type Entry = {
   seq: string, alias: string, body: string, created: number, author: boolean,
-  canDelete: boolean, legacy?: boolean, replies?: Entry[]
+  canDelete: boolean, mine?:boolean, legacy?: boolean, replies?: Entry[], contentType?:string, videoUrl?:string,postTick?:string
   repliesNext?: string|null, replyPage?: 'loading'|'error'
 }
-const props = defineProps<{game:CommunityGame}>()
+const props = defineProps<{game:CommunityGame,economy?:GameEconomyState}>()
 const route = useRoute()
 const { t } = useI18n()
 const { updateVPOP } = useAccount()
@@ -25,6 +27,8 @@ const pending = ref(false)
 const editor = ref<HTMLTextAreaElement>()
 const discussion = ref<HTMLElement>()
 const message = ref('')
+const contentType=ref<'comment'|'guide'|'video'|'devlog'>('comment')
+const videoUrl=ref('')
 const reply = ref<Entry>()
 const cost = computed(() => reply.value ? OP_CONSUME.REPLY : OP_CONSUME.POST)
 const syncX = ref(false)
@@ -81,6 +85,8 @@ async function earlier(row: Entry) {
 
 function resetForm() {
   message.value = ''
+  contentType.value='comment'
+  videoUrl.value=''
   syncX.value = false
   xNotice.value = ''
   reply.value = undefined
@@ -97,6 +103,8 @@ onUnmounted(() => { epoch++; read++ })
 
 function target(row?: Entry) {
   reply.value = row
+  contentType.value='comment'
+  videoUrl.value=''
   syncX.value = false
   xNotice.value = ''
   editor.value?.focus()
@@ -145,11 +153,13 @@ async function submit(remove?: Entry) {
       if (reply.value?.seq === remove.seq) target()
     } else {
       const parentId = reply.value?.seq
-      const fingerprint = JSON.stringify([parentId,body])
+      const category=parentId?'comment':contentType.value
+      const video=category==='video'?videoUrl.value.trim():undefined
+      const fingerprint = JSON.stringify([parentId,body,category,video])
       if (attempt?.fingerprint !== fingerprint) attempt = {fingerprint,id:crypto.randomUUID()}
       const requestX = syncX.value
       const result = await social.request<{xBound?:boolean}>(parentId?'reply':'comment',{
-        gameId,body,parentId,requestId:attempt.id,requireXBinding:requestX
+        gameId,body,parentId,requestId:attempt.id,requireXBinding:requestX,contentType:category,videoUrl:video
       })
       if (current !== epoch) return
       if (requestX && result.xBound !== true) return unavailableX(result.xBound)
@@ -178,6 +188,12 @@ async function submit(remove?: Entry) {
       <p v-if="reply">{{ $t('gameHub.reply') }} @{{ reply.alias }}
         <button type="button" class="underline" :disabled="pending" @click="target()">{{ $t('gameHub.cancel') }}</button>
       </p>
+      <div v-if="game.economyFeature&&!reply" class="flex gap-2 flex-wrap">
+        <select v-model="contentType" :disabled="pending" :aria-label="$t('gameEconomy.contentType')">
+          <option v-for="kind in (['comment','guide','video','devlog'] as const).filter(k=>k!=='devlog'||economy?.owner)" :key="kind" :value="kind">{{ $t('gameEconomy.'+kind) }}</option>
+        </select>
+        <input v-if="contentType==='video'" v-model="videoUrl" type="url" maxlength="512" required :disabled="pending" :placeholder="$t('gameEconomy.videoUrl')" />
+      </div>
       <textarea ref="editor" v-model="message" class="w-full rounded-xl bg-surface-2 p-3 border border-grey-6f/20"
         :disabled="pending" maxlength="500" rows="3" :aria-label="$t('gameHub.message')" :placeholder="$t('gameHub.message')" />
       <div class="flex flex-wrap items-center gap-3">
@@ -198,11 +214,15 @@ async function submit(remove?: Entry) {
         <div class="text-sm flex flex-wrap items-center gap-2">
           <strong>{{ item.alias }}</strong>
           <span v-if="item.author">{{ $t('gameHub.author') }}</span>
+          <span v-if="item.contentType&&item.contentType!=='comment'" class="font-semibold">{{ $t('gameEconomy.'+item.contentType) }}</span>
           <time class="text-grey-64">{{ new Date(item.created*1000).toLocaleString() }}</time>
           <button v-if="item===row && !item.legacy" class="ml-auto" :disabled="pending" @click="target(row)">{{ $t('gameHub.reply') }}</button>
           <button v-if="item.canDelete" :disabled="pending" @click="submit(item)">{{ $t('gameHub.remove') }}</button>
         </div>
         <p class="whitespace-pre-wrap break-words mt-1">{{ item.body }}</p>
+        <a v-if="item.videoUrl&&item.videoUrl.startsWith('https://')" :href="item.videoUrl" target="_blank" rel="noopener noreferrer">{{ $t('gameEconomy.video') }} ↗</a>
+        <GameCurate v-if="item===row&&!item.legacy&&!item.mine&&economy?.active&&item.postTick===economy.tick"
+          :game-id="game.gameId" :post-id="item.seq" :registered="economy.steemRegistered"/>
         <button v-if="item===row && row.repliesNext" class="text-sm mt-3 ml-4 underline"
           :disabled="row.replyPage==='loading'" @click="earlier(row)">
           {{ $t(row.replyPage==='loading'?'loading':row.replyPage==='error'?'gameHub.failed':'gameHub.earlier') }}

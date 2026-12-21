@@ -5,21 +5,24 @@ import { useChainStore } from '@/stores/chain'
 import { getGame, type CommunityGame } from '@/apis/communityGames'
 import GameCard from '@/components/tweets/GameCard.vue'
 import GameDiscussion from '@/components/tweets/GameDiscussion.vue'
+import GameEconomyPanel, {type GameEconomyState} from '@/components/tweets/GameEconomyPanel.vue'
 
 const route = useRoute()
 const chain = useChainStore()
 const game = ref<CommunityGame>()
+const economy=ref<GameEconomyState>()
 const state = ref<'loading'|'ready'|'missing'|'error'>('loading')
 let request = 0
 async function load() {
   const current = ++request
   game.value = undefined
+  economy.value=undefined
   if (route.name !== 'game-community' || chain.activeChainId !== 56) return
   state.value = 'loading'
   try {
     const result = await getGame(String(route.params.gameId))
     if (current !== request) return
-    if (result.tick !== route.params.id) {
+    if (result.tick !== route.params.id && result.originTick !== route.params.id) {
       state.value = 'missing'
       return
     }
@@ -41,7 +44,8 @@ watch([() => route.fullPath, () => chain.activeChainId], load, { immediate:true 
       <GameCard v-if="game" :game="game" detail />
       <button v-else-if="state==='error'" class="block w-full p-3" @click="load">{{ $t('gameHub.failed') }}</button>
       <p v-else role="status">{{ $t(state==='missing'?'gameHub.notFound':'loading') }}</p>
-      <GameDiscussion v-if="game?.interactions === true && game.status==='active'" :game="game" :key="game.gameId" />
+      <GameEconomyPanel v-if="game?.economyFeature&&game.status==='active'" :game="game" @state="economy=$event" @upgraded="load"/>
+      <GameDiscussion v-if="game?.interactions === true && game.status==='active'" :game="game" :economy="economy" :key="game.gameId" />
     </section>
   </main>
 </template>

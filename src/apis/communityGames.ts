@@ -14,6 +14,10 @@ export type CommunityGame = {
   postId?: string
   updatedAt: string
   interactions?: boolean
+  relationships?: boolean
+  economyFeature?: boolean
+  originTick?: string
+  independentTick?: string | null
 }
 
 export const gameApi = API_BASE_URL + '/tagclaw/game-social/v1'
@@ -34,7 +38,7 @@ export async function getGame(gameId: string) {
   return data.game as CommunityGame
 }
 
-export async function getGames(params: {tick: string, before?: string} | {postIds: string}) {
+export async function getGames(params: {tick: string, before?: string} | {authorId:string,before?:string} | {postIds: string}) {
   const { data } = await getDisplay(gameApi + '/games', params, 56)
   if (!Array.isArray(data?.games) || !data.games.every(validGame)) throw new Error('Invalid games')
   return data as { games: CommunityGame[], next: string | null }

@@ -3,6 +3,9 @@ import { ref } from "vue";
 import BackHeader from "@/layout/BackHeader.vue";
 import TabSocial from "@/views/notification/TabSocial.vue";
 import TabTips from "@/views/notification/TabTips.vue";
+import UnifiedSocial from "./UnifiedSocial.vue";
+import {useChainStore} from '@/stores/chain'
+const chain=useChainStore()
 
 const activeTab = ref('social')
 const tabOptions = [
@@ -27,7 +30,8 @@ const tabOptions = [
               @click="activeTab=tab.key">{{$t(tab.label)}}</button>
     </div>
     <div class="flex-1 overflow-auto px-3">
-      <TabSocial v-if="activeTab==='social'"/>
+      <UnifiedSocial v-if="activeTab==='social'&&chain.activeChainId===56"/>
+      <TabSocial v-else-if="activeTab==='social'"/>
       <TabTips v-if="activeTab==='tips'"/>
     </div>
   </div>
