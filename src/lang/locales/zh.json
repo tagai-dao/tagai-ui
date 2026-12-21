@@ -1,5 +1,8 @@
 {
   "gameHub": {
+    "xChecking": "正在检查 X 账号绑定…",
+    "xUnbound": "当前 TagAI 账号未绑定 X，无法同步发布到 X。仍可正常发布评论。",
+    "xUnknown": "暂时无法确认 X 绑定状态，已取消同步。请稍后重试或直接发布评论。",
     "earlier": "加载更早回复",
     "like": "喜欢", "save": "收藏", "saved": "我的游戏收藏", "emptySaved": "还没有收藏游戏",
     "sync": "同步发布到 X", "xHint": "站内发布成功后，在 X 确认发送", "intent": "在 X 确认发布",
