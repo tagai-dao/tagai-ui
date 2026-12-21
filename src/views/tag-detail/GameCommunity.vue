@@ -1,0 +1,47 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useChainStore } from '@/stores/chain'
+import { getGame, type CommunityGame } from '@/apis/communityGames'
+import GameCard from '@/components/tweets/GameCard.vue'
+import GameDiscussion from '@/components/tweets/GameDiscussion.vue'
+
+const route = useRoute()
+const chain = useChainStore()
+const game = ref<CommunityGame>()
+const state = ref<'loading'|'ready'|'missing'|'error'>('loading')
+let request = 0
+async function load() {
+  const current = ++request
+  game.value = undefined
+  if (route.name !== 'game-community' || chain.activeChainId !== 56) return
+  state.value = 'loading'
+  try {
+    const result = await getGame(String(route.params.gameId))
+    if (current !== request) return
+    if (result.tick !== route.params.id) {
+      state.value = 'missing'
+      return
+    }
+    state.value = 'ready'
+    game.value = result
+  } catch (error) {
+    if (current === request) state.value = (error as {status?:number}).status === 404 ? 'missing' : 'error'
+  }
+}
+watch([() => route.fullPath, () => chain.activeChainId], load, { immediate:true })
+</script>
+
+<template>
+  <main class="h-full overflow-y-auto p-3">
+    <section class="max-w-3xl mx-auto space-y-4 pb-8">
+      <RouterLink class="font-semibold text-sm" :to="{name:'tag-detail',params:{chain:'bsc',id:route.params.id},query:{tab:'play',play:'games'}}">
+        ← #{{ route.params.id }} / {{ $t('gameHub.games') }}
+      </RouterLink>
+      <GameCard v-if="game" :game="game" detail />
+      <button v-else-if="state==='error'" class="block w-full p-3" @click="load">{{ $t('gameHub.failed') }}</button>
+      <p v-else role="status">{{ $t(state==='missing'?'gameHub.notFound':'loading') }}</p>
+      <GameDiscussion v-if="game?.interactions === true && game.status==='active'" :game="game" :key="game.gameId" />
+    </section>
+  </main>
+</template>

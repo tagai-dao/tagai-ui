@@ -1,4 +1,16 @@
 {
+  "gameHub": {
+    "earlier": "Load earlier replies",
+    "like": "Like", "save": "Save", "saved": "Saved games", "emptySaved": "No saved games yet",
+    "sync": "Also post to X", "xHint": "Confirm on X after posting here", "intent": "Confirm on X",
+    "public": "Public on TagAI. Without a Steem account, TagAI posts to Steem for you. On-chain content cannot be recalled.",
+    "reply": "Reply", "remove": "Remove", "confirm": "Remove from the discussion? This won't remove on-chain content.", "send": "Post", "cancel": "Cancel",
+    "error": "Action incomplete. Check your login and OP and try again.", "emptyDiscussion": "No comments yet", "message": "Share your experience…",
+    "tags": "SubTags", "games": "Games", "play": "Play now", "community": "Game community",
+    "root": "Launch post", "offline": "Currently unavailable", "empty": "No games yet",
+    "emptyTags": "No SubTags yet", "failed": "Could not load. Tap to retry.", "discussion": "Discussion",
+    "author": "Creator", "notFound": "Game not found in this community."
+  },
   "pwaUpdate": "Update downloaded. Finish your current task, then refresh to use the new version.",
   "v19Create": {"transferLocked": "Before listing, transfers into this token’s Nutbox community are allowed. Other transfers require listing. Direct transfers only increase its balance; use Inject to schedule rewards.", "policy": "Standard mode: any ordinary wallet can trade on the bonding curve, with a lifetime purchase limit of 10 million tokens per address. Before listing, bonding curve trades and transfers from any address into this token’s Nutbox community are allowed; other transfers are disabled."},
   "tradeNote": { "title": "Trade note", "confidence": "Confidence" },

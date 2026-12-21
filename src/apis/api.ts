@@ -510,7 +510,7 @@ export const getCommunityMiniTags = async (tick: string) =>
   get(BACKEND_API_URL + '/communityMiniTag/getCommunityMiniTags', {tick})
 
 export const getCommunityTweetsWithTag = async (communityId: string, tag: string, pages?: number, twitterId?: string) =>
-  get(BACKEND_API_URL + '/curation/tagTweets', {communityId, tag, pages})
+  get(BACKEND_API_URL + '/curation/tagTweets', {communityId, tag, pages, twitterId})
 
 /************************************  mindshare  **********************************/
 export const getMindShareList = async (isProject: number, pageIndex?: number) =>

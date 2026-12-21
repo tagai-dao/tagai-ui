@@ -1,4 +1,16 @@
 {
+  "gameHub": {
+    "earlier": "加载更早回复",
+    "like": "喜欢", "save": "收藏", "saved": "我的游戏收藏", "emptySaved": "还没有收藏游戏",
+    "sync": "同步发布到 X", "xHint": "站内发布成功后，在 X 确认发送", "intent": "在 X 确认发布",
+    "public": "公开发布至 TagAI，未注册 Steem 时由 TagAI 代发到 Steem。链上内容无法撤回。",
+    "reply": "回复", "remove": "移除", "confirm": "确认从讨论区移除？这不会删除链上内容。", "send": "发布", "cancel": "取消",
+    "error": "操作未完成，请检查登录状态和 OP 后重试", "emptyDiscussion": "还没有评论", "message": "写下你的游戏体验…",
+    "tags": "子标签", "games": "游戏", "play": "立即游戏", "community": "游戏社区",
+    "root": "发行主帖", "offline": "暂不可玩", "empty": "还没有游戏",
+    "emptyTags": "还没有子标签", "failed": "加载失败，点击重试", "discussion": "讨论",
+    "author": "开发者", "notFound": "此社区中未找到该游戏。"
+  },
   "pwaUpdate": "新版已下载。请在当前操作完成后刷新页面。",
   "v19Create": {"transferLocked": "内盘允许转入本代币的 Nutbox 社区，其他转账需等上市。直接转账仅增加余额，奖励分发请使用注入功能。", "policy": "普通模式：内盘任何普通钱包均可买卖，每个地址累计最多买入1000万枚。上市前允许 bonding curve 买卖及任意地址向本代币 Nutbox 社区转入代币，禁止其他转账。"},
   "tradeNote": { "title": "交易附言", "confidence": "置信度" },

@@ -1,59 +1,51 @@
-<template>
-    <div>
-        <div class="flex justify-between mb-2 overflow-x-auto no-scroll-bar">
-            <div class="flex items-center justify-between gap-2 ">
-            <button v-for="app in communityMiniTags" class="text-h3 text-black h-8 rounded-full px-3 text-white whitespace-nowrap" 
-                :class="(selectedApp?.id === app.id) ? 'bg-gradient-primary' : 'bg-grey-light-active'"
-                :key="app.id"
-                @click="choseApp(app)">
-                {{ app.name }}
-            </button>
-            </div>
-        </div>
-        <component :is="componentId" :app-data="selectedApp" :key="selectedApp?.id">
-
-        </component>
-    </div>
-</template>
-
 <script setup lang="ts">
-import { getCommunityMiniTags } from '@/apis/api';
-import { onMounted, ref } from 'vue';
-import { useCommunityStore } from '@/stores/community';
-import type { CommunityMiniTag } from '@/types';
-import Empty from './Empty.vue';
-import CommonTags from './CommonTags.vue';
-import VoteTweets from './VoteTweets.vue';
+import { ref, watch } from 'vue'
+import { getCommunityMiniTags } from '@/apis/api'
+import { gamePath } from '@/apis/communityGames'
+import type { CommunityMiniTag } from '@/types'
+import CommonTags from './CommonTags.vue'
 
-const comStore = useCommunityStore()
-const selectedApp = ref<CommunityMiniTag>()
-const communityMiniTags = ref<CommunityMiniTag[]>([]);
-const componentId = ref<any>(Empty)
-
-function choseApp(app: CommunityMiniTag) {
-    selectedApp.value = app;
-    switch(app.type) {
-        case 1:
-            componentId.value = CommonTags
-            break;
-        case 2:
-            componentId.value = VoteTweets
-            break;
-        default:
-            componentId.value = Empty
-    }
+const props = defineProps<{ tick: string }>()
+const selected = ref<CommunityMiniTag>()
+const tags = ref<CommunityMiniTag[]>([])
+const failed = ref(false)
+const loading = ref(false)
+let request = 0
+async function load() {
+  const current = ++request
+  tags.value = []
+  selected.value = undefined
+  loading.value = true
+  failed.value = false
+  try {
+    const data = await getCommunityMiniTags(props.tick)
+    if (request !== current) return
+    if (!Array.isArray(data)) throw new Error('Invalid tags')
+    tags.value = data.filter(t => t.type !== 3 || /^[a-f0-9]{64}$/.test(t.gameId))
+    selected.value = tags.value.find(t => t.type !== 3)
+  } catch {
+    if (request === current) failed.value = true
+  } finally {
+    if (request === current) loading.value = false
+  }
 }
+watch(() => props.tick, load, { immediate: true })
+</script>
 
-onMounted(async () => {
-    const apps: any = await getCommunityMiniTags(comStore.currentSelectedCommunity!.tick)
-    if (apps.length > 0) {
-        choseApp(apps[0])
-    }
-    communityMiniTags.value = apps;
-    console.log('communityMiniTags:', communityMiniTags)
-})
-  </script>
-  
-  <style scoped>      
-  
-  </style>
+<template>
+  <section class="grid gap-3">
+    <div v-if="loading" role="status">{{ $t('loading') }}</div>
+    <button v-else-if="failed" @click="load">{{ $t('gameHub.failed') }}</button>
+    <p v-else-if="!tags.length" class="text-center py-6 text-grey-64">{{ $t('gameHub.emptyTags') }}</p>
+    <nav class="flex flex-wrap gap-2">
+      <template v-for="tag in tags" :key="tag.id">
+        <RouterLink v-if="tag.type===3 && tag.gameId" class="rounded-full py-2 px-3 bg-surface break-all"
+          :to="gamePath({tick:tag.tick,gameId:tag.gameId})">{{ tag.name }} →</RouterLink>
+        <button v-else class="rounded-full py-2 px-3 break-all" :aria-pressed="tag.id===selected?.id"
+          :class="tag.id===selected?.id?'bg-gradient-primary text-white':'bg-surface'"
+          @click="selected = tag">{{ tag.name }}</button>
+      </template>
+    </nav>
+    <CommonTags v-if="selected" :key="selected.id" :app-data="selected" />
+  </section>
+</template>

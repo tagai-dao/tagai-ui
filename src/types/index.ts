@@ -603,6 +603,7 @@ export type IpShareUser = {
 
 export type CommunityMiniTag = {
   id: number,
+  gameId?: string,
   name: string,
   type: number,
   tick: string,

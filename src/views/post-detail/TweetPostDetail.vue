@@ -18,6 +18,7 @@ import FeedTokenTradeSheet from '@/components/feed/FeedTokenTradeSheet.vue'
 import type { FeedTokenSheetAsset } from '@/types'
 import { useChainStore } from '@/stores/chain'
 import { getChainPath } from '@/config/chains'
+import { gamePost } from '@/apis/communityGames'
 
 const curatorsModalVisible = ref(false)
 const selectedFeedToken = ref<FeedTokenSheetAsset | null>(null)
@@ -141,8 +142,10 @@ watch(() => [route.params.id, chainStore.activeChainId], async () => {
           </button>
         </div>
       </div>
-      <div class="text-h5 mt-2 px-3">{{$t('postView.comments')}}</div>
-      <Comments />
+      <template v-if="!gamePost.test(curationStore.currentSelectedTweet.tweetId)">
+        <div class="text-h5 mt-2 px-3">{{$t('postView.comments')}}</div>
+        <Comments />
+      </template>
     </div>
     <el-dialog v-model="curatorsModalVisible"
                modal-class="overlay-white"
