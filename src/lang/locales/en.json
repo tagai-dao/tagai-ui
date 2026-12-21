@@ -1,5 +1,8 @@
 {
   "gameHub": {
+    "xChecking": "Checking your X connection…",
+    "xUnbound": "Your TagAI account is not linked to X. You can still comment here, but cannot share to X.",
+    "xUnknown": "Could not verify your X connection. Sharing is off. Try again later or post here only.",
     "earlier": "Load earlier replies",
     "like": "Like", "save": "Save", "saved": "Saved games", "emptySaved": "No saved games yet",
     "sync": "Also post to X", "xHint": "Confirm on X after posting here", "intent": "Confirm on X",

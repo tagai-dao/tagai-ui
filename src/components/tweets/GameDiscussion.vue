@@ -28,6 +28,7 @@ const message = ref('')
 const reply = ref<Entry>()
 const cost = computed(() => reply.value ? OP_CONSUME.REPLY : OP_CONSUME.POST)
 const syncX = ref(false)
+const xNotice = ref('')
 const intent = ref('')
 const actionFailed = ref(false)
 let epoch = 0
@@ -81,6 +82,7 @@ async function earlier(row: Entry) {
 function resetForm() {
   message.value = ''
   syncX.value = false
+  xNotice.value = ''
   reply.value = undefined
   attempt = undefined
 }
@@ -96,7 +98,35 @@ onUnmounted(() => { epoch++; read++ })
 function target(row?: Entry) {
   reply.value = row
   syncX.value = false
+  xNotice.value = ''
   editor.value?.focus()
+}
+
+function unavailableX(bound?: boolean) {
+  syncX.value = false
+  xNotice.value = bound === false ? 'gameHub.xUnbound' : 'gameHub.xUnknown'
+}
+
+async function checkX() {
+  intent.value = xNotice.value = ''
+  if (!syncX.value) return
+  if (!social.requireUser()) {
+    syncX.value = false
+    return
+  }
+  const current = epoch
+  pending.value = true
+  xNotice.value = 'gameHub.xChecking'
+  try {
+    const { xBound } = await social.request<{xBound:boolean}>('xBinding', {gameId:props.game.gameId})
+    if (current !== epoch) return
+    if (xBound !== true) unavailableX(xBound)
+    else xNotice.value = ''
+  } catch {
+    if (current === epoch) unavailableX()
+  } finally {
+    if (current === epoch) pending.value = false
+  }
 }
 
 async function submit(remove?: Entry) {
@@ -118,8 +148,11 @@ async function submit(remove?: Entry) {
       const fingerprint = JSON.stringify([parentId,body])
       if (attempt?.fingerprint !== fingerprint) attempt = {fingerprint,id:crypto.randomUUID()}
       const requestX = syncX.value
-      await social.request(parentId?'reply':'comment',{gameId,body,parentId,requestId:attempt.id})
+      const result = await social.request<{xBound?:boolean}>(parentId?'reply':'comment',{
+        gameId,body,parentId,requestId:attempt.id,requireXBinding:requestX
+      })
       if (current !== epoch) return
+      if (requestX && result.xBound !== true) return unavailableX(result.xBound)
       resetForm()
       void updateVPOP().catch(()=>{})
       if (requestX) {
@@ -149,13 +182,14 @@ async function submit(remove?: Entry) {
         :disabled="pending" maxlength="500" rows="3" :aria-label="$t('gameHub.message')" :placeholder="$t('gameHub.message')" />
       <div class="flex flex-wrap items-center gap-3">
         <label class="flex items-center gap-2">
-          <input type="checkbox" v-model="syncX" :disabled="pending" />{{ $t('gameHub.sync') }}
+          <input type="checkbox" v-model="syncX" :disabled="pending" @change="checkX" />{{ $t('gameHub.sync') }}
         </label>
         <span class="ml-auto text-sm text-grey-64">{{ message.length }}/500</span>
         <button type="submit" class="rounded-full px-4 py-2 text-white bg-gradient-primary disabled:opacity-60"
           :disabled="pending || !message.trim()">{{ $t('gameHub.send') }} · {{ cost }} OP</button>
       </div>
-      <p class="text-xs text-grey-64"><span v-if="!reply">{{ $t('gameHub.public') }}</span> <span v-if="syncX">{{ $t('gameHub.xHint') }}</span></p>
+      <p class="text-xs text-grey-64"><span v-if="!reply">{{ $t('gameHub.public') }}</span> <span v-if="syncX && !xNotice">{{ $t('gameHub.xHint') }}</span></p>
+      <p v-if="xNotice" role="status" class="text-sm">{{ $t(xNotice) }}</p>
       <a v-if="intent" :href="intent" target="_blank" rel="noopener noreferrer" class="underline">{{ $t('gameHub.intent') }} ↗</a>
       <p v-if="actionFailed" role="alert">{{ $t('gameHub.error') }}</p>
     </form>

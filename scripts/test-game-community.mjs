@@ -30,6 +30,7 @@ const state={gameId:game.gameId,liked:false,saved:false,likeCount:0,commentCount
 const rows=[]
 const ops=[]
 let simulateLostResponse=true
+let xBound=false
 const account={twitterId:'1234',twitterName:'Test Player',twitterUsername:'player',accountType:0,accessToken:'test-session',steemId:null}
 page.on('pageerror', error=>console.error(error.message))
 await page.route('**/*', async route=>{
@@ -53,6 +54,7 @@ await page.route('**/*', async route=>{
     ops.push({...input,header:request.headers().accesstoken})
     json={ok:true}
     if(input.kind==='state') json.states=[state]
+    if(input.kind==='xBinding') json.xBound=xBound
     if(input.kind==='like') {
       state.liked=input.on
       state.likeCount=Number(input.on)
@@ -68,6 +70,10 @@ await page.route('**/*', async route=>{
       Object.assign(json,{rows:[{...reply,seq:'tgreply-'+'e'.repeat(32),body:'Older reply'},reply],next:null})
     }
     if(input.kind==='comment' || input.kind==='reply') {
+      if(input.requireXBinding) {
+        json.xBound=xBound
+        if(!xBound) return route.fulfill({json,headers})
+      }
       const row={seq:'tgpost-'+'c'.repeat(32),alias:'player',created:1780000000,canDelete:true,body:input.body,replies:[]}
       if(input.parentId) {
         rows[0].replies.push({...row,seq:'tgreply-'+'d'.repeat(32)})
@@ -145,6 +151,12 @@ try {
   const x=comments.getByRole('checkbox')
   assert.equal(await x.isChecked(),false)
   await comments.locator('textarea').fill('Test comment without Steem')
+  await x.click()
+  await comments.getByText(/not linked to X/).waitFor()
+  assert.equal(await x.isChecked(),false)
+  assert.equal(await comments.locator('textarea').inputValue(),'Test comment without Steem')
+  assert.equal(ops.at(-1).kind,'xBinding')
+  assert.equal(ops.at(-1).body,undefined)
   await comments.getByRole('button',{name:/200 OP/}).click()
   await comments.getByRole('alert').waitFor()
   assert.equal(await comments.locator('textarea').inputValue(),'Test comment without Steem')
@@ -156,6 +168,17 @@ try {
   assert.deepEqual(await page.evaluate(()=>window.intents),[])
   await comments.getByRole('button',{name:'Reply'}).click()
   await comments.locator('textarea').fill('Test reply on X')
+  xBound=true
+  await x.check()
+  await comments.locator('button[type=submit]:enabled').waitFor()
+  xBound=false
+  await comments.getByRole('button',{name:/10 OP/}).click()
+  await comments.getByText(/not linked to X/).waitFor()
+  assert.equal(await x.isChecked(),false)
+  assert.equal(await comments.locator('textarea').inputValue(),'Test reply on X')
+  assert.deepEqual(await page.evaluate(()=>window.intents),[])
+  assert.equal(rows[0].replies.length,0)
+  xBound=true
   await x.check()
   await comments.getByRole('button',{name:/10 OP/}).click()
   await comments.getByText('Test reply on X').waitFor()
