@@ -16,6 +16,9 @@ import { BACKEND_API_URL } from '@/config';
 import TradeCurationBadge from '@/components/feed/TradeCurationBadge.vue'
 import CommunityTradeCard from '@/components/feed/CommunityTradeCard.vue'
 import GameMoment from "./GameMoment.vue"
+import GameReward from './GameReward.vue'
+import GameActions from './GameActions.vue'
+import GameReplies from './GameReplies.vue'
 import GameCard from './GameCard.vue'
 import { gamePost, findPostGame, type CommunityGame } from '@/apis/communityGames'
 import { useChainStore } from '@/stores/chain'
@@ -30,6 +33,7 @@ let observer: any = null
 
 const props = defineProps({
   tweet: {type: Object as PropType<Tweet>, required: true,},
+  gameDetail:Boolean,
   multiline: {type: Boolean, required: false},
   showMarketCap: {type: Boolean, required: false, default: true},
   historicalMetrics: {type: Boolean, default: false},
@@ -37,6 +41,7 @@ const props = defineProps({
   textOnly: {type: Boolean, required: false, default: false}
 })
 const chain = useChainStore()
+const replyVersion=ref(0)
 const game = ref<CommunityGame>()
 watch([() => chain.activeChainId, () => props.tweet.tweetId, () => props.textOnly], async ([id, postId, textOnly], _, invalidate) => {
   game.value = undefined
@@ -44,7 +49,7 @@ watch([() => chain.activeChainId, () => props.tweet.tweetId, () => props.textOnl
   let active = true
   invalidate(() => { active = false })
   const detail = await findPostGame(postId)
-  if (active && detail?.tick === props.tweet.tick) game.value = detail
+  if (active && detail && [detail.tick,detail.originTick].includes(props.tweet.tick!)) game.value = detail
 }, { immediate: true })
 const showXOriginalLink = computed(() => {
   if (gamePost.test(props.tweet.tweetId)) return false
@@ -197,7 +202,8 @@ onUnmounted(() => {
           </a>
         </div>
         <div class="flex shrink-0 flex-col items-end gap-1">
-        <el-popover v-if="tweet.amount && !tweet.isDeployTweet && showMarketCap" popper-class="c-arrow-popper rounded-sm" position="end"
+        <GameReward v-if="game?.interactions && tweet.tweetId.startsWith('tgpost-') && !isIgnoreAccount" :post-id="tweet.tweetId" :price="tweet.price"/>
+        <el-popover v-else-if="tweet.amount && !tweet.isDeployTweet && showMarketCap" popper-class="c-arrow-popper rounded-sm" position="end"
                     trigger="click" :teleported="true" :persistent="false">
           <template #reference>
             <!-- 两段式：代币数量（紧凑）+ 美元估值，替代难读的 9,432.94($0.7451) 嵌套括号 -->
@@ -301,6 +307,8 @@ onUnmounted(() => {
           <slot name="tweet-trade"></slot>
           <slot name="tweet-mint"></slot>
           <CommunityTradeCard v-if="tweet.tick && tweet.token" :tweet="tweet" :historical="historicalMetrics" @open-details="emit('openTokenDetails', $event)" />
+          <GameActions v-if="game?.interactions && game.status==='active' && !isIgnoreAccount" :game="game" :tweet="tweet" @replied="replyVersion++"/>
+          <GameReplies v-if="gameDetail && game?.interactions && game.status==='active' && !isIgnoreAccount" :game="game" :post-id="tweet.tweetId" :key="replyVersion"/>
           <slot v-if="!gamePost.test(tweet.tweetId)" name="tweet-action-bar"></slot>
         </div>
       </div>

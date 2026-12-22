@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import GameMoment from "./GameMoment.vue"
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAccount } from '@/composables/useAccount'
 import { OP_CONSUME } from '@/config'
 import type { CommunityGame } from '@/apis/communityGames'
 import { useGameSocial } from '@/stores/gameSocial'
-import GameCurate from './GameCurate.vue'
+import GameActions from './GameActions.vue'
+import GameReward from './GameReward.vue'
+import type {Tweet} from '@/types'
+function asTweet(row:Entry){
+  return {tweetId:row.seq,content:row.body,tick:row.postTick||props.game.tick,twitterName:row.alias,
+    twitterUsername:row.alias,tweetTime:new Date(row.created*1000).toISOString()} as Tweet
+}
 import type {GameEconomyState} from './GameEconomyPanel.vue'
 
 type Entry = {
@@ -25,13 +31,10 @@ const before = ref<string>()
 const loading = ref(false)
 const failed = ref(false)
 const pending = ref(false)
-const editor = ref<HTMLTextAreaElement>()
 const discussion = ref<HTMLElement>()
 const message = ref('')
 const contentType=ref<'comment'|'guide'|'video'|'devlog'>('comment')
 const videoUrl=ref('')
-const reply = ref<Entry>()
-const cost = computed(() => reply.value ? OP_CONSUME.REPLY : OP_CONSUME.POST)
 const syncX = ref(false)
 const xNotice = ref('')
 const intent = ref('')
@@ -67,6 +70,14 @@ async function load(reset=false) {
   }
 }
 
+async function reloadThread(row:Entry){
+  const current=epoch
+  try {
+    const page=await social.request<{rows:Entry[],next:string|null}>('replies',{gameId:props.game.gameId,parentId:row.seq})
+    if(current===epoch){row.replies=page.rows;row.repliesNext=page.next}
+  } catch {if(current===epoch)failed.value=true}
+}
+
 async function earlier(row: Entry) {
   if (!row.repliesNext || row.replyPage === 'loading') return
   const current = epoch
@@ -90,7 +101,6 @@ function resetForm() {
   videoUrl.value=''
   syncX.value = false
   xNotice.value = ''
-  reply.value = undefined
   attempt = undefined
 }
 watch([() => props.game.gameId, () => social.scope], () => {
@@ -101,15 +111,6 @@ watch([() => props.game.gameId, () => social.scope], () => {
   load(true)
 }, {immediate:true})
 onUnmounted(() => { epoch++; read++ })
-
-function target(row?: Entry) {
-  reply.value = row
-  contentType.value='comment'
-  videoUrl.value=''
-  syncX.value = false
-  xNotice.value = ''
-  editor.value?.focus()
-}
 
 function unavailableX(bound?: boolean) {
   syncX.value = false
@@ -151,16 +152,14 @@ async function submit(remove?: Entry) {
     if (remove) {
       await social.request('remove',{gameId,seq:remove.seq})
       if (current !== epoch) return
-      if (reply.value?.seq === remove.seq) target()
     } else {
-      const parentId = reply.value?.seq
-      const category=parentId?'comment':contentType.value
+      const category=contentType.value
       const video=category==='video'?videoUrl.value.trim():undefined
-      const fingerprint = JSON.stringify([parentId,body,category,video])
+      const fingerprint = JSON.stringify([body,category,video])
       if (attempt?.fingerprint !== fingerprint) attempt = {fingerprint,id:crypto.randomUUID()}
       const requestX = syncX.value
-      const result = await social.request<{xBound?:boolean}>(parentId?'reply':'comment',{
-        gameId,body,parentId,requestId:attempt.id,requireXBinding:requestX,contentType:category,videoUrl:video
+      const result = await social.request<{xBound?:boolean}>('comment',{
+        gameId,body,requestId:attempt.id,requireXBinding:requestX,contentType:category,videoUrl:video
       })
       if (current !== epoch) return
       if (requestX && result.xBound !== true) return unavailableX(result.xBound)
@@ -186,16 +185,13 @@ async function submit(remove?: Entry) {
   <section id="discussion" ref="discussion" class="space-y-3">
     <h2 class="font-bold text-lg">{{ $t('gameHub.discussion') }}</h2>
     <form class="rounded-2xl p-4 bg-surface space-y-3" @submit.prevent="submit()">
-      <p v-if="reply">{{ $t('gameHub.reply') }} @{{ reply.alias }}
-        <button type="button" class="underline" :disabled="pending" @click="target()">{{ $t('gameHub.cancel') }}</button>
-      </p>
-      <div v-if="game.economyFeature&&!reply" class="flex gap-2 flex-wrap">
+      <div v-if="game.economyFeature" class="flex gap-2 flex-wrap">
         <select v-model="contentType" :disabled="pending" :aria-label="$t('gameEconomy.contentType')">
           <option v-for="kind in (['comment','guide','video','devlog'] as const).filter(k=>k!=='devlog'||economy?.owner)" :key="kind" :value="kind">{{ $t('gameEconomy.'+kind) }}</option>
         </select>
         <input v-if="contentType==='video'" v-model="videoUrl" type="url" maxlength="512" required :disabled="pending" :placeholder="$t('gameEconomy.videoUrl')" />
       </div>
-      <textarea ref="editor" v-model="message" class="w-full rounded-xl bg-surface-2 p-3 border border-grey-6f/20"
+      <textarea v-model="message" class="w-full rounded-xl bg-surface-2 p-3 border border-grey-6f/20"
         :disabled="pending" maxlength="500" rows="3" :aria-label="$t('gameHub.message')" :placeholder="$t('gameHub.message')" />
       <div class="flex flex-wrap items-center gap-3">
         <label class="flex items-center gap-2">
@@ -203,9 +199,9 @@ async function submit(remove?: Entry) {
         </label>
         <span class="ml-auto text-sm text-grey-64">{{ message.length }}/500</span>
         <button type="submit" class="rounded-full px-4 py-2 text-white bg-gradient-primary disabled:opacity-60"
-          :disabled="pending || !message.trim()">{{ $t('gameHub.send') }} · {{ cost }} OP</button>
+          :disabled="pending || !message.trim()">{{ $t('gameHub.send') }} · {{ OP_CONSUME.POST }} OP</button>
       </div>
-      <p class="text-xs text-grey-64"><span v-if="!reply">{{ $t('gameHub.public') }}</span> <span v-if="syncX && !xNotice">{{ $t('gameHub.xHint') }}</span></p>
+      <p class="text-xs text-grey-64"><span>{{ $t('gameHub.public') }}</span> <span v-if="syncX && !xNotice">{{ $t('gameHub.xHint') }}</span></p>
       <p v-if="xNotice" role="status" class="text-sm">{{ $t(xNotice) }}</p>
       <a v-if="intent" :href="intent" target="_blank" rel="noopener noreferrer" class="underline">{{ $t('gameHub.intent') }} ↗</a>
       <p v-if="actionFailed" role="alert">{{ $t('gameHub.error') }}</p>
@@ -217,14 +213,13 @@ async function submit(remove?: Entry) {
           <span v-if="item.author">{{ $t('gameHub.author') }}</span>
           <span v-if="item.contentType&&item.contentType!=='comment'" class="font-semibold">{{ $t('gameEconomy.'+item.contentType) }}</span>
           <time class="text-grey-64">{{ new Date(item.created*1000).toLocaleString() }}</time>
-          <button v-if="item===row && !item.legacy" class="ml-auto" :disabled="pending" @click="target(row)">{{ $t('gameHub.reply') }}</button>
+          <GameReward v-if="item===row && !item.legacy" :post-id="item.seq"/>
           <button v-if="item.canDelete" :disabled="pending" @click="submit(item)">{{ $t('gameHub.remove') }}</button>
         </div>
         <p class="whitespace-pre-wrap break-words mt-1">{{ item.body }}</p>
         <GameMoment :post-id="item.seq" :kind="item.momentKind" />
         <a v-if="item.videoUrl&&item.videoUrl.startsWith('https://')" :href="item.videoUrl" target="_blank" rel="noopener noreferrer">{{ $t('gameEconomy.video') }} ↗</a>
-        <GameCurate v-if="item===row&&!item.legacy&&!item.mine&&economy?.active&&item.postTick===economy.tick"
-          :game-id="game.gameId" :post-id="item.seq" :registered="economy.steemRegistered"/>
+        <GameActions v-if="item===row && !item.legacy" :game="game" :tweet="asTweet(item)" :mine="item.mine" @replied="reloadThread(row)"/>
         <button v-if="item===row && row.repliesNext" class="text-sm mt-3 ml-4 underline"
           :disabled="row.replyPage==='loading'" @click="earlier(row)">
           {{ $t(row.replyPage==='loading'?'loading':row.replyPage==='error'?'gameHub.failed':'gameHub.earlier') }}
