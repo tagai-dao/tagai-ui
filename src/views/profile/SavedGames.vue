@@ -2,8 +2,10 @@
 import { ref, watch } from 'vue'
 import { useGameSocial } from '@/stores/gameSocial'
 import { validGame, type CommunityGame } from '@/apis/communityGames'
+import GameMoment from '@/components/tweets/GameMoment.vue'
 import GameCard from '@/components/tweets/GameCard.vue'
 
+const keyFor=(g:CommunityGame)=>g.momentKind && g.postId ? g.postId.slice(7):g.gameId
 const social = useGameSocial()
 const games = ref<CommunityGame[]>([])
 const next = ref<string>()
@@ -32,14 +34,17 @@ async function load(reset=false) {
 watch(() => social.scope, () => load(true), {immediate:true})
 // Only discard a card on a fresh true → false transition. Cached state from
 // before the user saved an item on Play must not suppress its first render.
-watch(() => games.value.map(g => ({id:g.gameId,saved:social.states.get(g.gameId)?.saved})), (values,prev) => {
+watch(() => games.value.map(g => ({id:keyFor(g),saved:social.states.get(keyFor(g))?.saved})), (values,prev) => {
   const removed = values.filter(v => v.saved===false && prev.some(p=>p.id===v.id && p.saved))
-  if (removed.length) games.value = games.value.filter(g=>!removed.some(v=>v.id===g.gameId))
+  if (removed.length) games.value = games.value.filter(g=>!removed.some(v=>v.id===keyFor(g)))
 })
 </script>
 <template>
   <section class="grid gap-3 pb-8">
-    <GameCard v-for="game of games" :key="game.gameId" :game="game" />
+    <div v-for="game of games" :key="keyFor(game)">
+      <GameMoment :post-id="game.postId" :kind="game.momentKind" />
+      <GameCard :game="game" />
+    </div>
     <div class="text-center py-4" role="status">
       <span v-if="loading">{{ $t('loading') }}</span>
       <button v-else-if="failed" @click="load()">{{ $t('gameHub.failed') }}</button>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GameMoment from "./GameMoment.vue"
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -11,7 +12,7 @@ import type {GameEconomyState} from './GameEconomyPanel.vue'
 
 type Entry = {
   seq: string, alias: string, body: string, created: number, author: boolean,
-  canDelete: boolean, mine?:boolean, legacy?: boolean, replies?: Entry[], contentType?:string, videoUrl?:string,postTick?:string
+  canDelete: boolean, mine?:boolean, legacy?: boolean, replies?: Entry[], contentType?:string, videoUrl?:string,momentKind?:string,postTick?:string
   repliesNext?: string|null, replyPage?: 'loading'|'error'
 }
 const props = defineProps<{game:CommunityGame,economy?:GameEconomyState}>()
@@ -220,6 +221,7 @@ async function submit(remove?: Entry) {
           <button v-if="item.canDelete" :disabled="pending" @click="submit(item)">{{ $t('gameHub.remove') }}</button>
         </div>
         <p class="whitespace-pre-wrap break-words mt-1">{{ item.body }}</p>
+        <GameMoment :post-id="item.seq" :kind="item.momentKind" />
         <a v-if="item.videoUrl&&item.videoUrl.startsWith('https://')" :href="item.videoUrl" target="_blank" rel="noopener noreferrer">{{ $t('gameEconomy.video') }} ↗</a>
         <GameCurate v-if="item===row&&!item.legacy&&!item.mine&&economy?.active&&item.postTick===economy.tick"
           :game-id="game.gameId" :post-id="item.seq" :registered="economy.steemRegistered"/>

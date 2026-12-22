@@ -9,6 +9,7 @@ import { post } from '@/apis/axios'
 
 export interface GameState {
   gameId: string
+  momentId?: string
   liked: boolean
   saved: boolean
   likeCount: number
@@ -83,13 +84,15 @@ export const useGameSocial = defineStore('gameSocial', () => {
     const ids = [...pending]
     pending.clear()
     while (ids.length && current === generation) {
-      const gameIds = ids.splice(0,50)
+      const moments = ids[0].length===32
+      const gameIds:string[]=[]
+      while(ids.length && gameIds.length<50 && (ids[0].length===32)===moments) gameIds.push(ids.shift()!)
       const expected = new Map(gameIds.map(id => [id, revisions.get(id)]))
-      const data = await request<{states:GameState[]}>('state', {gameIds}).catch(()=>null)
+      const data = await request<{states:GameState[]}>('state', moments?{momentIds:gameIds}:{gameIds}).catch(()=>null)
       if (generation !== current) return
       for (const id of gameIds) {
         if (expected.get(id)!==revisions.get(id) || busy.has(id)) continue
-        const state = data?.states?.find(s => s.gameId===id)
+        const state = data?.states?.find(s => (s.momentId||s.gameId)===id)
         if (state) states.set(id,state)
         else errors.add(id)
       }
@@ -104,8 +107,8 @@ export const useGameSocial = defineStore('gameSocial', () => {
     errors.delete(id)
     try {
       const on = kind==='like' ? !state.liked : !state.saved
-      const result = await request<{state:GameState}>(kind,{gameId:id,on})
-      if (result.state.gameId!==id) throw Error('Mismatched game')
+      const result = await request<{state:GameState}>(kind,{gameId:state.gameId,momentId:state.momentId,on})
+      if ((result.state.momentId||result.state.gameId)!==id || result.state.gameId!==state.gameId) throw Error('Mismatched game')
       if (generation === current) states.set(id,result.state)
     } catch {
       if (generation === current) errors.add(id)

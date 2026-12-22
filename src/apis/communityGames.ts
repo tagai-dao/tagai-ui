@@ -12,6 +12,7 @@ export type CommunityGame = {
   tag: string
   status: 'active' | 'withdrawn'
   postId?: string
+  momentKind?: string
   updatedAt: string
   interactions?: boolean
   relationships?: boolean
