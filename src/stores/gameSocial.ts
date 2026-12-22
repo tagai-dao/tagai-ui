@@ -1,3 +1,4 @@
+import type { GameEconomyState } from '@/components/tweets/GameEconomyPanel.vue'
 import { defineStore } from 'pinia'
 import { computed, reactive, watch } from 'vue'
 import { useAccountStore } from './web3'
@@ -10,6 +11,17 @@ import { post } from '@/apis/axios'
 export interface GameState {
   gameId: string
   momentId?: string
+  postId?: string
+  postTick?: string
+  dayNumber?: number
+  mine?: boolean
+  curated?: boolean
+  curatorCount?: number
+  enrolled?: number
+  amount?: number
+  authorAmount?: number
+  curateAmount?: number
+  isSettled?: number
   liked: boolean
   saved: boolean
   likeCount: number
@@ -27,11 +39,22 @@ export const useGameSocial = defineStore('gameSocial', () => {
   const errors = reactive(new Set<string>())
   const pending = new Set<string>()
   const revisions = new Map<string,number>()
+  const statuses = new Map<string, Promise<GameEconomyState>>()
+  function status(gameId:string) {
+    const existing=statuses.get(gameId)
+    if(existing)return existing
+    const task=economy<{state:GameEconomyState}>('status',{gameId}).then(r=>r.state)
+    statuses.set(gameId,task)
+    const clear=()=>{if(statuses.get(gameId)===task)statuses.delete(gameId)}
+    task.then(()=>setTimeout(clear,15000),clear)
+    return task
+  }
   let generation = 0
 
   watch(scope, () => {
     generation++
     states.clear()
+    statuses.clear()
     busy.clear()
     errors.clear()
     pending.clear()
@@ -84,15 +107,24 @@ export const useGameSocial = defineStore('gameSocial', () => {
     const ids = [...pending]
     pending.clear()
     while (ids.length && current === generation) {
-      const moments = ids[0].length===32
+      const length = ids[0].length
+      const posts = ids[0].startsWith('tgpost-')
       const gameIds:string[]=[]
-      while(ids.length && gameIds.length<50 && (ids[0].length===32)===moments) gameIds.push(ids.shift()!)
+      while(ids.length && gameIds.length<50 && ids[0].length===length) gameIds.push(ids.shift()!)
       const expected = new Map(gameIds.map(id => [id, revisions.get(id)]))
-      const data = await request<{states:GameState[]}>('state', moments?{momentIds:gameIds}:{gameIds}).catch(()=>null)
+      let data = await request<{states:GameState[]}>('state', posts?{postIds:gameIds}:length===32?{momentIds:gameIds}:{gameIds}).catch(()=>null)
       if (generation !== current) return
+      // During a rolling API deployment older nodes only resolve moments.
+      // Require their authoritative mapping. Never retry a write as a game like.
+      if(posts && !data){
+        const momentIds=gameIds.map(id=>id.slice(7))
+        const legacy=await request<{states:GameState[]}>('state',{momentIds}).catch(()=>null)
+        if(generation!==current)return
+        if(legacy)data={states:legacy.states.filter(s=>s.momentId && s.postId==='tgpost-'+s.momentId)}
+      }
       for (const id of gameIds) {
         if (expected.get(id)!==revisions.get(id) || busy.has(id)) continue
-        const state = data?.states?.find(s => (s.momentId||s.gameId)===id)
+        const state = data?.states?.find(s => (posts?s.postId:s.momentId||s.gameId)===id)
         if (state) states.set(id,state)
         else errors.add(id)
       }
@@ -107,8 +139,8 @@ export const useGameSocial = defineStore('gameSocial', () => {
     errors.delete(id)
     try {
       const on = kind==='like' ? !state.liked : !state.saved
-      const result = await request<{state:GameState}>(kind,{gameId:state.gameId,momentId:state.momentId,on})
-      if ((result.state.momentId||result.state.gameId)!==id || result.state.gameId!==state.gameId) throw Error('Mismatched game')
+      const result = await request<{state:GameState}>(kind,{gameId:state.gameId,...(state.momentId?{momentId:state.momentId}:id.startsWith('tgpost-')?{postId:id}:{}),on})
+      if ((id.startsWith('tgpost-')?result.state.postId:result.state.momentId||result.state.gameId)!==id || result.state.gameId!==state.gameId) throw Error('Mismatched game')
       if (generation === current) states.set(id,result.state)
     } catch {
       if (generation === current) errors.add(id)
@@ -119,5 +151,5 @@ export const useGameSocial = defineStore('gameSocial', () => {
       }
     }
   }
-  return {request, relationship, economy, refresh, states, busy, errors, toggle, requireUser, scope, actor}
+  return {status, request, relationship, economy, refresh, states, busy, errors, toggle, requireUser, scope, actor}
 })

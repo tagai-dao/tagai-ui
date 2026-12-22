@@ -26,7 +26,6 @@ import { useAccountStore } from "@/stores/web3";
 import CreateBlinkModal from '@/components/common/CreateBlinkModal.vue'
 import CreateTweetModal from "@/components/common/CreateTweetModal.vue";
 import CreateSpaceModal from "@/components/common/CreateSpaceModal.vue";
-import CommunityMiniTagIndex from "@/views/tag-detail/communityMiniTags/Index.vue";
 import CommunityGames from './CommunityGames.vue'
 import { getGames } from '@/apis/communityGames'
 import { useCurationStore } from "@/stores/curation";
@@ -83,17 +82,16 @@ const predictionEnabled = computed(() => chainStore.deployment.features.predicti
 const tabOptions = computed(() => [
   { label: 'Feed', key: 'content' },
   { label: 'Play', key: 'play' },
-  ...(chainStore.activeChainId === 56 ? [{ label: 'gameHub.tags', key: 'activity' }] : []),
   { label: 'Token', key: 'token' },
 ])
 const gamePage = ref<Awaited<ReturnType<typeof getGames>>>()
 const playTabOptions = computed(() => [
+  ...(gamePage.value?.games.length ? [{ label: 'gameHub.games', key: 'games' }] : []),
   ...(isV13Token.value ? [{ label: 'v13Page.pools', key: 'lp' }] : []),
   ...(nutboxCommunity.value ? [{ label: 'NFT', key: 'nft' }] : []),
   { label: 'Baskets', key: 'baskets' },
   { label: 'AI', key: 'ai' },
   ...(predictionEnabled.value ? [{ label: 'Predict', key: 'predict' }] : []),
-  ...(gamePage.value?.games.length ? [{ label: 'gameHub.games', key: 'games' }] : []),
 ])
 enum CurationType {
   TWEET,
@@ -141,7 +139,7 @@ const selectTab = (key: string) => {
       ...route.query,
       tab: key === 'content' ? undefined : key,
       tokenTab: key === 'token' ? route.query.tokenTab : undefined,
-      play: key === 'play' ? activePlayTab.value : undefined,
+      play: undefined,
       channel: key === 'play' && activePlayTab.value === 'ai' ? route.query.channel : undefined,
       quoteTweetId: key === 'play' && activePlayTab.value === 'ai' ? route.query.quoteTweetId : undefined,
       section: key === 'play' && activePlayTab.value === 'nft' ? route.query.section : undefined,
@@ -168,7 +166,7 @@ const selectPlayTab = (key: string) => {
 watch(
   [() => route.query.tab, () => route.query.play, tabOptions, playTabOptions],
   ([queryTab, queryPlay]) => {
-    const requested = typeof queryTab === 'string' ? queryTab : 'content'
+    const requested = queryTab==='activity' && chainStore.activeChainId===56 ? 'play' : typeof queryTab === 'string' ? queryTab : 'content'
     const legacyPlayTab = playTabOptions.value.some((tab) => tab.key === requested) ? requested : undefined
     if (legacyPlayTab) {
       activeTab.value = 'play'
@@ -182,7 +180,7 @@ watch(
     }
     if (activeTab.value === 'play' && !legacyPlayTab) {
       const requestedPlay = typeof queryPlay === 'string' ? queryPlay :
-        activePlayTab.value === 'games' ? '' : activePlayTab.value
+        ''
       activePlayTab.value = playTabOptions.value.some((tab) => tab.key === requestedPlay)
         ? requestedPlay
         : (playTabOptions.value[0]?.key ?? 'baskets')
@@ -582,7 +580,6 @@ onBeforeRouteLeave((to, from, next) => {
                 <PredictIndex v-else-if="activePlayTab==='predict' && predictionEnabled"/>
               </div>
             </div>
-            <CommunityMiniTagIndex v-if="activeTab==='activity' && chainStore.activeChainId===56" :tick="String(route.params.id)" />
           </div>
         </div>
         <!-- Teleport 目标保持挂载，避免社区数据异步到达时丢失信息栏。 -->

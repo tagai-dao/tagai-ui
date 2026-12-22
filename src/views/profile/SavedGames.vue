@@ -5,7 +5,7 @@ import { validGame, type CommunityGame } from '@/apis/communityGames'
 import GameMoment from '@/components/tweets/GameMoment.vue'
 import GameCard from '@/components/tweets/GameCard.vue'
 
-const keyFor=(g:CommunityGame)=>g.momentKind && g.postId ? g.postId.slice(7):g.gameId
+const keyFor=(g:CommunityGame)=>g.postId?.startsWith('tgpost-') ? g.postId:g.gameId
 const social = useGameSocial()
 const games = ref<CommunityGame[]>([])
 const next = ref<string>()
@@ -24,6 +24,7 @@ async function load(reset=false) {
     const data = await social.request<{games:CommunityGame[],next:string|null}>('saved',{before: next.value})
     if (current!==version) return
     games.value.push(...data.games.filter(game => validGame(game) && game.interactions === true))
+    for(const game of data.games.filter(validGame))social.refresh(keyFor(game))
     next.value = data.next || undefined
   } catch {
     if (current===version) failed.value = true
@@ -44,6 +45,11 @@ watch(() => games.value.map(g => ({id:keyFor(g),saved:social.states.get(keyFor(g
     <div v-for="game of games" :key="keyFor(game)">
       <GameMoment :post-id="game.postId" :kind="game.momentKind" />
       <GameCard :game="game" />
+      <div class="flex items-center justify-between p-2">
+        <RouterLink :to="'/bsc/post-detail/'+(game.postId||game.rootPostId)">{{ $t('gameHub.discussion') }} →</RouterLink>
+        <button v-if="social.errors.has(keyFor(game))" @click="social.refresh(keyFor(game))">{{ $t('gameHub.failed') }}</button>
+        <button v-else-if="social.states.get(keyFor(game))?.saved" aria-pressed="true" :disabled="social.busy.has(keyFor(game))" @click="social.toggle(keyFor(game),'save')">★ {{ $t('gameHub.save') }}</button>
+      </div>
     </div>
     <div class="text-center py-4" role="status">
       <span v-if="loading">{{ $t('loading') }}</span>

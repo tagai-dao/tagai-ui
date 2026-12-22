@@ -106,7 +106,7 @@ watch(() => [route.params.id, chainStore.activeChainId], async () => {
         </div>
       </div> -->
       <div class="bg-white rounded-2xl py-2">
-        <TweetItem
+        <TweetItem game-detail
           :tweet="curationStore.currentSelectedTweet"
           :multiline="true"
           @open-token-details="openFeedTokenSheet"

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { gamePath, type CommunityGame } from '@/apis/communityGames'
-import GameActions from './GameActions.vue'
 defineProps<{game: CommunityGame, detail?: boolean}>()
 </script>
 
@@ -28,7 +27,6 @@ defineProps<{game: CommunityGame, detail?: boolean}>()
       <RouterLink v-if="!detail" class="hover:underline" :to="gamePath(game)">{{ $t('gameHub.community') }} →</RouterLink>
       <RouterLink v-else class="hover:underline" :to="'/bsc/post-detail/'+game.rootPostId">{{ $t('gameHub.root') }} →</RouterLink>
     </div>
-    <GameActions v-if="game.interactions === true && game.status==='active'" :game="game" :detail="detail" />
   </article>
 </template>
 

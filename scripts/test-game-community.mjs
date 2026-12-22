@@ -87,21 +87,23 @@ const mock=async route=>{
     const input=request.postDataJSON()
     ops.push({...input,header:request.headers().accesstoken})
     json={ok:true}
-    if(input.kind==='state') json.states=[state]
+    const forPost=postId=>({...state,postId,enrolled:1,amount:2,postTick:'AIPRO',saveCount:0})
+    if(input.kind==='state') json.states=input.postIds?.map(forPost)||[state]
     if(input.kind==='xBinding') json.xBound=xBound
     if(input.kind==='like') {
       state.liked=input.on
       state.likeCount=Number(input.on)
-      json.state=state
+      json.state=input.postId?forPost(input.postId):state
     }
     if(input.kind==='save') {
       state.saved=input.on
-      json.state=state
+      json.state=input.postId?forPost(input.postId):state
     }
     if(input.kind==='comments') Object.assign(json,{rows,next:null})
     if(input.kind==='replies') {
       const reply=rows[0].replies[0]
-      Object.assign(json,{rows:[{...reply,seq:'tgreply-'+'e'.repeat(32),body:'Older reply'},reply],next:null})
+      if(!input.before)Object.assign(json,{rows:rows[0].replies,next:'101'})
+      else Object.assign(json,{rows:[{...reply,seq:'tgreply-'+'e'.repeat(32),body:'Older reply'},reply],next:null})
     }
     if(input.kind==='comment' || input.kind==='reply') {
       if(input.requireXBinding) {
@@ -122,7 +124,7 @@ const mock=async route=>{
       json.seq=row.seq
       state.commentCount=rows.length
     }
-    if(input.kind==='saved') Object.assign(json,{games:state.saved?[game]:[],next:null})
+    if(input.kind==='saved') Object.assign(json,{games:state.saved?[{...game,postId:post.tweetId}]:[],next:null})
   }
   if(p===api) json={games:enabled&&(!url.searchParams.has('authorId')||url.searchParams.get('authorId')===game.authorId)?[{...game,postId:post.tweetId}]:[],next:null}
   if(p===api+'/'+game.gameId) json={game:{...game,status}}
@@ -148,7 +150,7 @@ try {
   assert.equal(await page.locator('a[href*="x.com/aipro/status/tgroot"]').count(),0)
   await page.setViewportSize({width:1280,height:860})
   await page.goto(origin+hub+'?tab=activity')
-  await page.getByRole('link',{name:new RegExp(game.title)}).first().click()
+  await card.getByText(/Game community/).click()
   await page.waitForURL(origin+detail)
   await card.getByText(game.title).waitFor()
   status='withdrawn'
@@ -160,7 +162,8 @@ try {
   status='active'
   await page.goto(origin+hub+'?tab=play')
   await page.getByRole('button',{name:'Games',exact:true}).waitFor()
-  assert.equal(await card.count(),0,'Games must not displace the existing default Play tab')
+  await card.getByText(game.title).waitFor()
+  assert.equal(await page.getByRole('button',{name:'Games',exact:true}).evaluate(el=>el.parentElement.firstElementChild===el),true)
   enabled=false
   const empty = page.waitForResponse(r => r.url().includes(api+'?tick=AIPRO'))
   await page.reload()
@@ -177,13 +180,7 @@ try {
     window.open=url=>{window.intents.push(url);return null}
   },account)
   await page.goto(origin+detail)
-  const like=card.getByRole('button',{name:/Like/})
-  await like.click()
-  await card.getByRole('button',{name:/Like 1/}).waitFor()
-  await like.click()
-  await card.getByRole('button',{name:/Like 0/}).waitFor()
-  await card.getByRole('button',{name:/Save/}).click()
-  await card.locator('button[aria-pressed=true]').waitFor()
+  assert.equal(await card.locator('button').count(),0)
   const comments=page.locator('#discussion')
   const x=comments.getByRole('checkbox')
   assert.equal(await x.isChecked(),false)
@@ -203,21 +200,27 @@ try {
   assert.equal(attempts.length,2)
   assert.ok(attempts[0].requestId && attempts[0].requestId===attempts[1].requestId)
   assert.deepEqual(await page.evaluate(()=>window.intents),[])
-  await comments.getByRole('button',{name:'Reply'}).click()
-  await comments.locator('textarea').fill('Test reply on X')
-  xBound=true
-  await x.check()
-  await comments.locator('button[type=submit]:enabled').waitFor()
-  xBound=false
-  await comments.getByRole('button',{name:/10 OP/}).click()
-  await comments.getByText(/not linked to X/).waitFor()
-  assert.equal(await x.isChecked(),false)
-  assert.equal(await comments.locator('textarea').inputValue(),'Test reply on X')
-  assert.deepEqual(await page.evaluate(()=>window.intents),[])
+  const actions=comments.locator('.game-post-actions')
+  await comments.getByText('2 AIPRO').waitFor()
+  const like=actions.getByRole('button',{name:/Like/})
+  await like.click()
+  await actions.locator('button[aria-pressed=true]').waitFor()
+  await like.click()
+  await actions.locator('button[aria-pressed=true]').waitFor({state:'hidden'})
+  await actions.getByRole('button',{name:/Save/}).click()
+  await actions.locator('button[aria-pressed=true]').waitFor()
+  assert.ok(ops.filter(o=>o.kind==='like'||o.kind==='save').every(o=>o.postId===rows[0].seq))
+  await actions.locator('button').first().click()
+  const dialog=page.getByRole('dialog')
+  await dialog.locator('[contenteditable]').first().fill('Test reply on X')
+  await dialog.getByRole('checkbox').check()
+  await dialog.getByRole('button',{name:/10 OP/}).click()
+  await dialog.getByText(/not linked to X/).waitFor()
   assert.equal(rows[0].replies.length,0)
+  assert.deepEqual(await page.evaluate(()=>window.intents),[])
   xBound=true
-  await x.check()
-  await comments.getByRole('button',{name:/10 OP/}).click()
+  await dialog.getByRole('checkbox').check()
+  await dialog.getByRole('button',{name:/10 OP/}).click()
   await comments.getByText('Test reply on X').waitFor()
   await comments.getByText('Load earlier replies').click()
   await comments.getByText('Older reply').waitFor()
@@ -232,10 +235,21 @@ try {
   assert.ok(!requests.some(p=>p.includes('/curation/curate')))
   assert.deepEqual(ops.filter(o=>o.kind==='like').map(o=>o.on),[true,false])
   assert.ok(ops.find(o=>o.kind==='reply'&&o.parentId===rows[0].seq))
+  post.tweetId=rows[0].seq
+  game.momentKind='video'
+  game.economyFeature=true
+  await page.goto(origin+'/bsc/post-detail/'+post.tweetId)
+  await page.locator('video[src*="_moment/"]').waitFor()
+  await page.locator('.game-post-actions button[aria-pressed=true]').waitFor()
+  await page.getByText('2 AIPRO').waitFor()
+  await page.getByText('Test reply on X').waitFor()
+  assert.equal(await card.locator('button').count(),0)
+  assert.equal(await page.locator('.game-post-actions').count(),1)
+  assert.equal(await page.locator('.game-post-actions').evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
   await page.goto(origin+'/bsc/profile')
   await page.getByRole('tab',{name:'Saved games'}).click()
   await card.getByText(game.title).waitFor()
-  await card.getByRole('button',{name:/Save/}).click()
+  await page.locator('button[aria-pressed=true]').filter({hasText:/Save/}).click()
   await page.getByText('No saved games yet').waitFor()
   }
   // A fresh browser page also exercises the direct, shareable public profile URL.
@@ -248,7 +262,7 @@ try {
   page.on('pageerror',error=>console.error('graph page error',error.message))
   page.on('requestfailed',request=>{if(request.isNavigationRequest())console.error('navigation failed',request.url(),request.failure())})
   if(!process.env.TAGAI_ECONOMY_ONLY){
-  await page.goto(origin+'/bsc/social-user/384401',{waitUntil:'domcontentloaded',timeout:30000})
+  await page.goto(origin+'/bsc/social-user/384401?lang=en',{waitUntil:'domcontentloaded',timeout:30000})
   await page.getByText('AIPRO',{exact:true}).first().waitFor()
   await page.getByRole('button',{name:'Follow',exact:true}).click()
   await page.getByRole('button',{name:'Unfollow',exact:true}).waitFor()
@@ -275,18 +289,23 @@ try {
   if(process.env.TAGAI_ECONOMY_ONLY){
     game.economyFeature=true;game.interactions=true;simulateLostResponse=false
     await page.goto(origin+detail+'?lang=en',{waitUntil:'domcontentloaded',timeout:30000})
+    const manage=origin+'/bsc/studio/game-economy/'+game.gameId+'?lang=en'
     const economyPanel=page.getByLabel('Game economy')
+    await page.locator('#discussion').waitFor()
+    assert.equal(await economyPanel.count(),0)
+    await page.goto(manage)
     await economyPanel.getByText(/Social curation enabled/).waitFor()
     await economyPanel.getByRole('button',{name:'VP curate'}).click()
-    await economyPanel.getByText(/Register or link Steem/).waitFor()
+    await page.getByRole('dialog').getByText(/Register or link Steem/).waitFor()
     assert.ok(!economyOps.some(o=>o.kind==='curate'))
     economyRegistered=true
     await page.reload({waitUntil:'domcontentloaded',timeout:30000})
     await economyPanel.getByRole('button',{name:'VP curate'}).click()
-    await economyPanel.getByRole('spinbutton').fill('4')
-    await economyPanel.getByRole('button',{name:'Confirm curation'}).click()
+    await page.getByRole('dialog').getByRole('spinbutton').fill('4')
+    await page.getByRole('dialog').getByRole('button',{name:'Confirm curation'}).click()
     await economyPanel.getByRole('button',{name:'Curated'}).waitFor()
     assert.ok(economyOps.some(o=>o.kind==='curate'&&o.vp===4&&o.postId===game.rootPostId))
+    await page.goto(origin+detail)
     const discussion=page.locator('#discussion')
     await discussion.getByLabel('Game content type').selectOption('guide')
     await discussion.locator('textarea').fill('Guide to FireRed')
@@ -295,7 +314,7 @@ try {
     assert.ok(ops.some(o=>o.kind==='comment'&&o.contentType==='guide'))
     assert.equal(await discussion.getByRole('checkbox').isChecked(),false)
     economyOwner=true
-    await page.reload({waitUntil:'domcontentloaded',timeout:30000})
+    await page.goto(manage,{waitUntil:'domcontentloaded',timeout:30000})
     await economyPanel.getByRole('button',{name:'Issue game TagCoin'}).waitFor()
     page.on('dialog',dialog=>dialog.accept())
     await economyPanel.getByRole('button',{name:/Upgrade to independent community/}).click()
@@ -307,8 +326,8 @@ try {
     assert.ok(economyOps.some(o=>o.kind==='upgrade'&&o.tick==='FIREGAME'))
     console.log('AIPRO economy UI: explicit VP, unregistered Steem hint, classified guide, upgrade and separate author consent passed')
   }
-  console.log('AIPRO signed-in without Steem: like/unlike, save, comment, reply + explicit X intent, saved list + unsave passed')
-  console.log('AIPRO mobile + desktop: Games → community → feed card; SubTag, withdrawal and tick mismatch passed')
+  console.log('AIPRO signed-in without Steem: like/unlike, save, comment, native reply with opt-in X intent, saved list + unsave passed')
+  console.log('AIPRO mobile + desktop: Games → community → feed card; Games first, withdrawal and tick mismatch passed')
 } catch (error) {
   console.error(error.message,page.url(), requests.slice(-14), (await page.locator('body').innerText({timeout:1000}).catch(()=>'<page unavailable>')).slice(0,1000))
   throw error
