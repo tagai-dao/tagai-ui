@@ -15,6 +15,7 @@ import { useRouter } from 'vue-router';
 import { BACKEND_API_URL } from '@/config';
 import TradeCurationBadge from '@/components/feed/TradeCurationBadge.vue'
 import CommunityTradeCard from '@/components/feed/CommunityTradeCard.vue'
+import GameMoment from "./GameMoment.vue"
 import GameCard from './GameCard.vue'
 import { gamePost, findPostGame, type CommunityGame } from '@/apis/communityGames'
 import { useChainStore } from '@/stores/chain'
@@ -271,6 +272,7 @@ onUnmounted(() => {
             </video>
         </div>
         <div v-if="!textOnly" class="px-3 md:pl-12">
+          <GameMoment v-if="game?.momentKind && !isIgnoreAccount" :post-id="tweet.tweetId" :kind="game.momentKind" />
           <GameCard v-if="game && !isIgnoreAccount" class="mb-3" :game="game" />
           <!--       foreign page -->
           <!-- commerce 分享已有代币卡 / 预测卡，隐藏冗余的 tagai.fun 链接预览卡 -->
