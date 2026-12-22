@@ -121,4 +121,18 @@ test('a pending write cannot leak to a new account or chain; guests stay read-on
   account.getAccountInfo={twitterId:'3'}
   writes[1].resolve({ok:true,rows:[{body:'stale'}],next:null})
   await assert.rejects(pendingReplies)
+  const momentId='c'.repeat(32),postId='tgpost-'+momentId
+  store.refresh(postId)
+  await new Promise(setImmediate)
+  writes[2].resolve({ok:false})
+  await new Promise(setImmediate)
+  assert.deepEqual(writes[3].body.momentIds,[momentId])
+  const state={gameId,postId,momentId,liked:false}
+  writes[3].resolve({ok:true,states:[state]})
+  await new Promise(setImmediate)
+  const toggle=store.toggle(postId,'like')
+  assert.deepEqual(writes[4].body,{kind:'like',gameId,momentId,on:true,twitterId:'3'})
+  writes[4].resolve({ok:true,state:{...state,liked:true}})
+  await toggle
+  assert.equal(store.states.get(postId).liked,true)
 })

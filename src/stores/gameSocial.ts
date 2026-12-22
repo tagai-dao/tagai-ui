@@ -112,8 +112,16 @@ export const useGameSocial = defineStore('gameSocial', () => {
       const gameIds:string[]=[]
       while(ids.length && gameIds.length<50 && ids[0].length===length) gameIds.push(ids.shift()!)
       const expected = new Map(gameIds.map(id => [id, revisions.get(id)]))
-      const data = await request<{states:GameState[]}>('state', posts?{postIds:gameIds}:length===32?{momentIds:gameIds}:{gameIds}).catch(()=>null)
+      let data = await request<{states:GameState[]}>('state', posts?{postIds:gameIds}:length===32?{momentIds:gameIds}:{gameIds}).catch(()=>null)
       if (generation !== current) return
+      // During a rolling API deployment older nodes only resolve moments.
+      // Require their authoritative mapping. Never retry a write as a game like.
+      if(posts && !data){
+        const momentIds=gameIds.map(id=>id.slice(7))
+        const legacy=await request<{states:GameState[]}>('state',{momentIds}).catch(()=>null)
+        if(generation!==current)return
+        if(legacy)data={states:legacy.states.filter(s=>s.momentId && s.postId==='tgpost-'+s.momentId)}
+      }
       for (const id of gameIds) {
         if (expected.get(id)!==revisions.get(id) || busy.has(id)) continue
         const state = data?.states?.find(s => (posts?s.postId:s.momentId||s.gameId)===id)
@@ -131,7 +139,7 @@ export const useGameSocial = defineStore('gameSocial', () => {
     errors.delete(id)
     try {
       const on = kind==='like' ? !state.liked : !state.saved
-      const result = await request<{state:GameState}>(kind,{gameId:state.gameId,...(id.startsWith('tgpost-')?{postId:id}:state.momentId?{momentId:state.momentId}:{}),on})
+      const result = await request<{state:GameState}>(kind,{gameId:state.gameId,...(state.momentId?{momentId:state.momentId}:id.startsWith('tgpost-')?{postId:id}:{}),on})
       if ((id.startsWith('tgpost-')?result.state.postId:result.state.momentId||result.state.gameId)!==id || result.state.gameId!==state.gameId) throw Error('Mismatched game')
       if (generation === current) states.set(id,result.state)
     } catch {
