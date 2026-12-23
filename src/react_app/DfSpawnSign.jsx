@@ -2,13 +2,12 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PrivyProvider, usePrivy, useSendTransaction, useWallets } from '@privy-io/react-auth'
 import {
-  createPublicClient, decodeFunctionData, defineChain, getAddress, http,
-  isAddress, keccak256, padHex, parseAbi, toHex,
+  createPublicClient, defineChain, getAddress, http, isAddress, toHex,
 } from 'viem'
 import { PrivyConfig } from '@/config'
 import { findConnectedEmbeddedWallet } from './embeddedWallet.mjs'
 import './studio-token.css'
-import gameCalls from './df-game-calls.json'
+import { validateDraft } from './df-signing-policy.mjs'
 
 const protocol = 'df-game-sign-v1'
 // Shared Anvil test round used by the Dark Forest development client.
@@ -22,40 +21,6 @@ const chain = defineChain({
   rpcUrls: { default: { http: [rpc] } },
 })
 const client = createPublicClient({ chain, transport: http(rpc, { batch: false }) })
-const abi = parseAbi([
-  'function df__registerPlayer(string name,address burner)',
-  'function df__spawnPlayerBls(bytes proof,uint256[9] signals)',
-  'function call(bytes32 resource, bytes data) payable',
-  'function registerDelegation(address delegate,bytes32 control,bytes data)',
-  'function unregisterDelegation(address delegate)',
-  'function df__buyJunk(uint256) payable',
-  'function df__buySilver(uint256,uint8,uint256,uint256) payable',
-  'function df__depositArtifact(uint256,uint256)',
-  'function df__withdrawArtifact(uint256,uint256)',
-  'function df__createGuild(string) payable',
-  'function df__inviteToGuild(address)',
-  'function df__acceptInvitation(uint8)',
-  'function df__applyToGuild(uint8)',
-  'function df__approveApplication(address)',
-  'function df__kickMember(address)',
-  'function df__transferGuildLeadership(address)',
-  'function df__leaveGuild()',
-  'function df__disbandGuild()',
-  'function df__setMemberRole(address,uint8)',
-  'function df__setGrant(uint8)',
-])
-const assetsAbi = parseAbi([
-  'function approve(address spender,uint256 amount)',
-  'function mint(uint256 referrer) payable',
-  'function stake(uint256 id,address beneficiary)',
-  'function withdraw(uint256 id)',
-  'function claimExternalRewards() payable',
-  'function withdrawPoolsRewards(address[] pools) payable',
-  'function buyNextNFT() payable',
-  'function list(uint256,uint256)',
-  'function cancel(uint256)',
-  'function buy(uint256,uint256,uint256)',
-])
 const sameAddress = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 
 function parseRequest(message) {
@@ -69,150 +34,6 @@ function parseRequest(message) {
     throw Error('当前请求不属于已配置的 Dark Forest 本地测试局。')
   return { ...message, from: getAddress(message.from), to: getAddress(message.to),
     value: BigInt(message.value) }
-}
-
-const recordAbi = parseAbi(['function getRecord(bytes32,bytes32[]) view returns(bytes,bytes32,bytes)'])
-const nftAbi = parseAbi([
-  'function nft() view returns(address)',
-  'function market() view returns(address)',
-  'function ammVault() view returns(address)',
-  'function portalOf(address) view returns(address)',
-  'function paymentToken() view returns(address)',
-  'function communityToken() view returns(address)',
-  'function nativePrice() view returns(uint256)',
-  'function quoteNormalNativeFee() view returns(uint256)',
-])
-const controlAbi = parseAbi(['function world() view returns(address)', 'function grants(address) view returns(address,uint64)'])
-const controlId = '0x7379646600000000000000000000000042726f7773657253657373696f6e0000'
-const systemsTable = '0x7462776f726c6400000000000000000053797374656d73000000000000000000'
-const delegationTable = '0x7462776f726c640000000000000000005573657244656c65676174696f6e436f'
-const scoreTable = '0x7462646600000000000000000000000044465853746172436f6e666967000000'
-const passTable = '0x7462646600000000000000000000000047616d65506173734e46540000000000'
-const artifactTable = '0x7462646600000000000000000000000041727469666163744e46540000000000'
-const multicallAddress = '0xcA11bde05977b3631167028862bE2a173976CA11'
-const multicallHash = '0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891'
-
-async function validateDraft(draft) {
-  if (sameAddress(draft.to, expectedWorld)) {
-    const { functionName, args } = decodeFunctionData({ abi, data: draft.data })
-    if (functionName === 'call') {
-      const operation = gameCalls[args[0]]?.[args[1].slice(0, 10)]
-      if (!operation) throw Error('此游戏操作尚未接入 TagAI 签名。')
-      return operation
-    }
-    const paid = {
-      df__buyJunk: '购买垃圾额度',
-      df__buySilver: '购买银',
-      df__createGuild: '创建公会',
-    }
-    if (Object.hasOwn(paid, functionName)) return paid[functionName]
-    if (draft.value !== 0n) throw Error('此操作不应附带原生币。')
-    const gameActions = {
-      df__depositArtifact: '存入神器', df__withdrawArtifact: '取出神器',
-      df__inviteToGuild: '邀请加入公会', df__acceptInvitation: '接受公会邀请',
-      df__applyToGuild: '申请加入公会', df__approveApplication: '批准公会申请',
-      df__kickMember: '移除公会成员', df__transferGuildLeadership: '移交公会会长',
-      df__leaveGuild: '退出公会', df__disbandGuild: '解散公会',
-      df__setMemberRole: '调整公会成员角色', df__setGrant: '调整公会权限',
-    }
-    if (Object.hasOwn(gameActions, functionName)) return gameActions[functionName]
-    if (functionName === 'df__registerPlayer') {
-      if (!sameAddress(args[1], draft.from)) throw Error('注册钱包与 TagAI 钱包不一致。')
-      return '注册 Dark Forest 玩家'
-    }
-    if (functionName === 'df__spawnPlayerBls') {
-      if (args[0].length !== 1026 || args[1][0] === 0n) throw Error('出生证明格式无效。')
-      return '确认 Dark Forest 出生'
-    }
-    if (functionName === 'registerDelegation') {
-      const init = decodeFunctionData({ abi: parseAbi(['function authorize(address,uint64)']), data: args[2] })
-      if (args[1] !== controlId || !sameAddress(init.args[0], args[0]))
-        throw Error('游戏代理授权参数不匹配。')
-      return '授权 Dark Forest 代理'
-    }
-    return '撤销 Dark Forest 代理授权'
-  }
-
-  const { number: blockNumber, timestamp } = await client.getBlock()
-  const code = await client.getCode({ address: multicallAddress, blockNumber })
-  if (!code || keccak256(code) !== multicallHash) throw Error('Multicall3 校验失败。')
-  const fixed = { blockNumber, multicallAddress, allowFailure: false }
-  const record = (table, keys = []) => ({
-    address: expectedWorld, abi: recordAbi, functionName: 'getRecord', args: [table, keys],
-  })
-  if (draft.data === '0x' && draft.value > 0n) {
-    const [[system], [delegation]] = await client.multicall({ ...fixed, contracts: [
-      record(systemsTable, [controlId]),
-      record(delegationTable, [padHex(draft.from), padHex(draft.to)]),
-    ] })
-    if (system.length !== 44 || delegation !== controlId)
-      throw Error('充值地址不是本局已授权的代理钱包。')
-    const address = getAddress(system.slice(0, 42))
-    const [world, [delegate, expires]] = await client.multicall({ ...fixed, contracts: [
-      { address, abi: controlAbi, functionName: 'world' },
-      { address, abi: controlAbi, functionName: 'grants', args: [draft.from] },
-    ] })
-    if (!sameAddress(world, expectedWorld) || !sameAddress(delegate, draft.to) || expires <= timestamp)
-      throw Error('充值地址不是本局已授权的代理钱包。')
-    return '补充代理钱包测试 Gas'
-  }
-
-  const [[config], [pass], [artifact]] = await client.multicall({ ...fixed, contracts: [record(scoreTable), record(passTable), record(artifactTable)] })
-  if (config.length !== 206 || pass.length !== 42) throw Error('本局矿池配置不完整。')
-  const addresses = [2, 42, 122, 162].map(offset => getAddress('0x' + config.slice(offset, offset + 40)))
-  const [pool, token, community, silver] = addresses
-  const locker = getAddress(pass)
-  const { functionName, args } = decodeFunctionData({ abi: assetsAbi, data: draft.data })
-  if (functionName === 'claimExternalRewards' && sameAddress(draft.to, pool)) return '领取 Dark Forest 游戏奖励'
-  if (functionName === 'withdrawPoolsRewards' && sameAddress(draft.to, community) &&
-      args[0].length === 1 && sameAddress(args[0][0], pool)) return '领取 Dark Forest 社区奖励'
-  if (sameAddress(draft.to, locker) && draft.value === 0n) {
-    if (functionName === 'withdraw') return '取回 Dark Forest NFT'
-    if (functionName === 'stake' && sameAddress(args[1], draft.from)) return '质押 Dark Forest NFT'
-  }
-  if (artifact.length !== 42) throw Error('本局神器配置不完整。')
-  const collection = getAddress(artifact)
-  const [nft, market, portal] = await client.multicall({ ...fixed, contracts: [
-    { address: locker, abi: nftAbi, functionName: 'nft' },
-    { address: collection, abi: nftAbi, functionName: 'market' },
-    { address: collection, abi: nftAbi, functionName: 'portalOf', args: [expectedWorld] },
-  ] })
-  if (functionName === 'approve' && draft.value === 0n && args[1] > 0n) {
-    if (sameAddress(draft.to, collection) && [portal, market].some(address => sameAddress(address, args[0]))) return '授权本局神器'
-    if (sameAddress(draft.to, nft) && sameAddress(args[0], locker)) return '授权 NFT 质押'
-    if (sameAddress(draft.to, token)) {
-      if (sameAddress(args[0], silver)) return '授权购银代币'
-      if (sameAddress(args[0], nft)) return '授权 NFT 铸造代币'
-      const [marketToken, vault] = await client.multicall({ ...fixed, contracts: [
-        { address: market, abi: nftAbi, functionName: 'paymentToken' },
-        { address: nft, abi: nftAbi, functionName: 'ammVault' },
-      ] })
-      if (sameAddress(args[0], market) && sameAddress(draft.to, marketToken)) return '授权神器市场付款'
-      if (sameAddress(args[0], vault)) return '授权本局 NFT 购买代币'
-    }
-  }
-  if (sameAddress(draft.to, market) && draft.value === 0n) {
-    const marketLabels = { list: '挂单出售神器', cancel: '撤销神器挂单', buy: '购买神器' }
-    if (Object.hasOwn(marketLabels, functionName)) return marketLabels[functionName]
-  }
-  if (functionName === 'mint' && sameAddress(draft.to, nft) && args[0] === 0n) {
-    const [fee] = await client.multicall({ ...fixed, contracts: [
-      { address: nft, abi: nftAbi, functionName: 'nativePrice' },
-    ] })
-    if (draft.value === fee) return '铸造本局 NFT'
-  }
-  if (functionName === 'buyNextNFT') {
-    const [vault] = await client.multicall({ ...fixed, contracts: [
-      { address: nft, abi: nftAbi, functionName: 'ammVault' },
-    ] })
-    if (sameAddress(draft.to, vault)) {
-      const [fee] = await client.multicall({ ...fixed, contracts: [
-        { address: vault, abi: nftAbi, functionName: 'quoteNormalNativeFee' },
-      ] })
-      if (draft.value === fee) return '购买本局 NFT'
-    }
-  }
-  throw Error('该交易目标或操作不属于当前 Dark Forest 测试局。')
 }
 
 function getAccount() {
@@ -267,7 +88,7 @@ function Embedded({ draft, complete, fail, check }) {
       check()
       if (await client.getChainId() !== draft.chainId) throw Error('本地测试 RPC 链 ID 不正确。')
       await wallet.switchChain(draft.chainId)
-      const label = await validateDraft(draft)
+      const label = await validateDraft(client, expectedWorld, draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
       check()
       const { hash } = await sendTransaction({
@@ -327,7 +148,7 @@ function Review() {
     setError('')
     try {
       const authenticated = await authenticateAccount(draft)
-      setAccount({ ...authenticated, label: await validateDraft(draft) })
+      setAccount({ ...authenticated, label: await validateDraft(client, expectedWorld, draft) })
     }
     catch (error) { setError(error.message) }
     finally { setChecking(false) }

@@ -99,7 +99,7 @@ export default defineConfig( (): any => {
             return { manifest: entries.map(e => e.url === 'index.html' ? { ...e, pack }
               : { ...e, ...metadata.get(e.url) }), warnings: [] }
           }],
-          globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html', 'assets/distribution-pay.html', 'assets/studio-privy-pay.html', 'assets/studio-token.html', 'assets/studio-nutbox.html', 'assets/studio-draw.html', 'assets/df-spawn-sign.html'],
+          globIgnores: ['**/downloads/**', '**/app-updates/**', 'assets/studio-account.html', 'assets/distribution-pay.html', 'assets/studio-privy-pay.html', 'assets/studio-token.html', 'assets/studio-nutbox.html', 'assets/studio-draw.html', 'assets/df-spawn-sign.html', 'assets/df-transaction-review.html'],
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024
         },
         includeAssets: ['favicon.ico'],
@@ -154,7 +154,7 @@ export default defineConfig( (): any => {
       extensions: ['.js', '.jsx', '.ts', '.tsx', '.json', '.vue', '.mjs']
     },
     build: {
-      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html"), studioPrivy: resolve("assets/studio-privy-pay.html"), studioDraw: resolve("assets/studio-draw.html"), studioNutbox: resolve("assets/studio-nutbox.html"), studioToken: resolve("assets/studio-token.html"), dfSpawnSign: resolve("assets/df-spawn-sign.html")}},
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html"), studioPrivy: resolve("assets/studio-privy-pay.html"), studioDraw: resolve("assets/studio-draw.html"), studioNutbox: resolve("assets/studio-nutbox.html"), studioToken: resolve("assets/studio-token.html"), dfTransactionReview: resolve("assets/df-transaction-review.html")}},
       target: "es2022",
       commonjsOptions: {
         transformMixedEsModules: true,
@@ -175,7 +175,7 @@ export default defineConfig( (): any => {
       },
     },
     esbuild: {
-      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html"), studioPrivy: resolve("assets/studio-privy-pay.html"), studioDraw: resolve("assets/studio-draw.html"), studioNutbox: resolve("assets/studio-nutbox.html"), studioToken: resolve("assets/studio-token.html"), dfSpawnSign: resolve("assets/df-spawn-sign.html")}},
+      rollupOptions: {input: {main: resolve("index.html"), draw: resolve("pokemon-draw.html"), studio: resolve("assets/studio-account.html"), distribution: resolve("assets/distribution-pay.html"), studioPrivy: resolve("assets/studio-privy-pay.html"), studioDraw: resolve("assets/studio-draw.html"), studioNutbox: resolve("assets/studio-nutbox.html"), studioToken: resolve("assets/studio-token.html"), dfTransactionReview: resolve("assets/df-transaction-review.html")}},
       target: "es2022"
     },
     optimizeDeps:{
