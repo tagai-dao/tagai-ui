@@ -90,6 +90,7 @@ function Embedded({ draft, complete, fail, check }) {
       await wallet.switchChain(draft.chainId)
       const label = await validateDraft(client, expectedWorld, draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
+      const nonce = await client.getTransactionCount({ address: draft.from, blockTag: 'pending' })
       check()
       const { hash } = await sendTransaction({
         from: draft.from,
@@ -97,6 +98,7 @@ function Embedded({ draft, complete, fail, check }) {
         data: draft.data,
         value: draft.value,
         chainId: draft.chainId,
+        nonce,
       }, {
         address: draft.from,
         sponsor: false,
