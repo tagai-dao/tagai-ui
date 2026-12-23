@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PrivyProvider, usePrivy, useSignTransaction, useWallets } from '@privy-io/react-auth'
+import { PrivyProvider, usePrivy, useSendTransaction, useWallets } from '@privy-io/react-auth'
 import {
   createPublicClient, decodeFunctionData, defineChain, getAddress, http,
-  isAddress, keccak256, padHex, parseAbi, recoverTransactionAddress, parseTransaction, toHex,
+  isAddress, keccak256, padHex, parseAbi, toHex,
 } from 'viem'
 import { PrivyConfig } from '@/config'
 import { findConnectedEmbeddedWallet } from './embeddedWallet.mjs'
@@ -11,19 +11,17 @@ import './studio-token.css'
 import gameCalls from './df-game-calls.json'
 
 const protocol = 'df-game-sign-v1'
-const gameOrigin = import.meta.env.VITE_DF_SPAWN_GAME_ORIGIN
-const expectedWorld = import.meta.env.VITE_DF_SPAWN_WORLD
-const rpc = import.meta.env.VITE_DF_SPAWN_RPC
-const enabled = /^http:\/\/127\.0\.0\.1:\d+$/.test(gameOrigin)
-  && /^http:\/\/127\.0\.0\.1:\d+$/.test(rpc)
-  && isAddress(expectedWorld ?? '')
+// Shared Anvil test round used by the Dark Forest development client.
+const gameOrigin = 'http://127.0.0.1:18649'
+const expectedWorld = '0x925B0CDc27f710ec3a3Ae627a3F0c656358C7765'
+const rpc = 'http://127.0.0.1:8545'
 const chain = defineChain({
   id: 31337,
   name: 'Dark Forest 本地测试链',
   nativeCurrency: { name: 'Test ETH', symbol: 'ETH', decimals: 18 },
-  rpcUrls: { default: { http: [rpc?.replace('127.0.0.1', 'localhost')] } },
+  rpcUrls: { default: { http: [rpc] } },
 })
-const client = enabled ? createPublicClient({ chain, transport: http(rpc, { batch: false }) }) : null
+const client = createPublicClient({ chain, transport: http(rpc, { batch: false }) })
 const abi = parseAbi([
   'function df__registerPlayer(string name,address burner)',
   'function df__spawnPlayerBls(bytes proof,uint256[9] signals)',
@@ -61,7 +59,7 @@ const assetsAbi = parseAbi([
 const sameAddress = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 
 function parseRequest(message) {
-  if (!enabled || message?.protocol !== protocol || message.type !== 'request'
+  if (message?.protocol !== protocol || message.type !== 'request'
       || !/^[0-9a-f-]{36}$/.test(message.id) || message.chainId !== chain.id
       || !isAddress(message.from ?? '') || !isAddress(message.to ?? '')
       || !sameAddress(message.world, expectedWorld)
@@ -259,7 +257,7 @@ async function authenticateAccount(draft) {
 function Embedded({ draft, complete, fail, check }) {
   const { ready, authenticated } = usePrivy()
   const { wallets } = useWallets()
-  const { signTransaction } = useSignTransaction()
+  const { sendTransaction } = useSendTransaction()
   const [busy, setBusy] = useState(false)
   const wallet = findConnectedEmbeddedWallet(wallets, draft.from)
   async function sign() {
@@ -267,26 +265,23 @@ function Embedded({ draft, complete, fail, check }) {
     setBusy(true)
     try {
       check()
-      if (await client.getChainId() !== chain.id) throw Error('本地测试 RPC 链 ID 不正确。')
-      await wallet.switchChain(chain.id)
+      if (await client.getChainId() !== draft.chainId) throw Error('本地测试 RPC 链 ID 不正确。')
+      await wallet.switchChain(draft.chainId)
       const label = await validateDraft(draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
-      const input = { from: draft.from, to: draft.to, data: draft.data, value: draft.value, chainId: chain.id }
-      const nonce = await client.getTransactionCount({ address: draft.from, blockTag: 'pending' })
-      const gasPrice = await client.getGasPrice()
-      const gas = await client.estimateGas({ account: draft.from, to: draft.to, data: draft.data, value: draft.value })
       check()
-      const { signature } = await signTransaction({ ...input, nonce, gasPrice, gas }, {
-        address: draft.from, uiOptions: { showWalletUIs: true, description: draft.label },
+      const { hash } = await sendTransaction({
+        from: draft.from,
+        to: draft.to,
+        data: draft.data,
+        value: draft.value,
+        chainId: draft.chainId,
+      }, {
+        address: draft.from,
+        sponsor: false,
+        uiOptions: { showWalletUIs: true, description: draft.label },
       })
-      const tx = parseTransaction(signature)
-      const from = await recoverTransactionAddress({ serializedTransaction: signature })
-      check()
-      if (!sameAddress(from, draft.from) || !sameAddress(tx.to, draft.to) || tx.chainId !== chain.id ||
-          (tx.data ?? '0x').toLowerCase() !== draft.data.toLowerCase() || (tx.value ?? 0n) !== draft.value ||
-          tx.nonce !== nonce || tx.gas !== gas || tx.gasPrice !== gasPrice)
-        throw Error('返回的签名交易与确认内容不一致。')
-      complete(await client.sendRawTransaction({ serializedTransaction: signature }))
+      complete(hash)
     } catch (error) {
       fail(error?.code === 4001
         ? '已取消 TagAI 签名。'
@@ -357,11 +352,11 @@ function Review() {
   function fail(error) {
     finish({ type: 'error', error })
   }
-  if (!enabled || !window.opener) return <p role="alert">请从已配置的 Dark Forest 本地测试页面发起签名。</p>
+  if (!window.opener) return <p role="alert">请从已配置的 Dark Forest 本地测试页面发起签名。</p>
   if (!draft) return <p>正在等待 Dark Forest 提交下一笔签名请求。</p>
   return <>
     <h1>{account?.label || '确认 Dark Forest 交易'}</h1>
-    <p>网络 · {chain.name}（31337）</p>
+    <p>网络 · {chain.name}（{draft.chainId}）</p>
     <p>钱包 · <code>{draft.from}</code></p>
     <p>目标 · <code>{draft.to}</code></p>
     <p>测试原生币 · {String(draft.value)} wei</p>
