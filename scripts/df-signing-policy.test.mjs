@@ -102,3 +102,83 @@ test('rejects a request whose World has no contract code', async t => {
   await assert.rejects(validateDraft(client, draft(pool, 'claimExternalRewards')), /游戏局不存在/)
   assert.deepEqual(client.multicall.mock.calls, [])
 })
+
+const proxy = addr(15)
+const worldAbi = parseAbi([
+  'function df__registerPlayer(string,address)',
+  'function df__changeBurnerWallet(address)',
+])
+const worldDraft = (functionName, args, extra = {}) => ({
+  from: player, to: world, world, value: 0n,
+  data: encodeFunctionData({ abi: worldAbi, functionName, args }),
+  ...extra,
+})
+const record = staticData => [staticData, toHex(0, { size: 32 }), '0x']
+const playerRecord = (burner, index = 1) =>
+  concatHex([burner, toHex(index, { size: 4 }), toHex(1, { size: 8 })])
+const consentRecord = (owner, expires) => concatHex([owner, toHex(expires, { size: 8 })])
+
+function burnerClient(t, { consent, profile } = {}) {
+  return {
+    getBlock: async () => ({ number: blockNumber, timestamp: 1000n }),
+    getCode: t.mock.fn(async () => code),
+    multicall: t.mock.fn(async request => request.contracts.map(call => {
+      const table = call.args[0]
+      if (table === recordKey('BurnerConsent')) return record(consent ?? '0x')
+      if (table === recordKey('Player')) return record(profile ?? '0x')
+      return record('0x')
+    })),
+  }
+}
+
+test('registers with the main wallet as burner without reading consent', async t => {
+  const client = burnerClient(t)
+  assert.equal(
+    await validateDraft(client, worldDraft('df__registerPlayer', ['tagai_player', player])),
+    '注册 Dark Forest 玩家',
+  )
+  assert.deepEqual(client.multicall.mock.calls, [])
+})
+
+test('registers with a consented proxy burner and rejects a missing consent', async t => {
+  const allowed = burnerClient(t, { consent: consentRecord(player, 2000) })
+  assert.equal(
+    await validateDraft(allowed, worldDraft('df__registerPlayer', ['tagai_player', proxy])),
+    '注册 Dark Forest 玩家',
+  )
+  const denied = burnerClient(t, { consent: consentRecord(player, 999) })
+  await assert.rejects(
+    validateDraft(denied, worldDraft('df__registerPlayer', ['tagai_player', proxy])),
+    /已同意绑定的代理/,
+  )
+})
+
+test('binds a consented proxy as burner and lets the main wallet revoke it', async t => {
+  const client = burnerClient(t, { consent: consentRecord(player, 2000) })
+  assert.equal(
+    await validateDraft(client, worldDraft('df__changeBurnerWallet', [proxy])),
+    '绑定 Dark Forest 代理',
+  )
+  assert.equal(
+    await validateDraft(burnerClient(t), worldDraft('df__changeBurnerWallet', [player])),
+    '撤销 Dark Forest 代理',
+  )
+})
+
+test('funds a consented or already bound proxy without BrowserSession', async t => {
+  const consented = burnerClient(t, { consent: consentRecord(player, 2000) })
+  assert.equal(
+    await validateDraft(consented, { from: player, to: proxy, world, value: 1n, data: '0x' }),
+    '补充代理钱包测试 Gas',
+  )
+  const bound = burnerClient(t, { profile: playerRecord(proxy) })
+  assert.equal(
+    await validateDraft(bound, { from: player, to: proxy, world, value: 1n, data: '0x' }),
+    '补充代理钱包测试 Gas',
+  )
+  const stranger = burnerClient(t)
+  await assert.rejects(
+    validateDraft(stranger, { from: player, to: proxy, world, value: 1n, data: '0x' }),
+    /不是本局已授权的代理钱包/,
+  )
+})

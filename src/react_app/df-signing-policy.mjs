@@ -4,6 +4,7 @@ import gameCalls from './df-game-calls.json' with { type: 'json' }
 const abi = parseAbi([
   'function df__registerPlayer(string name,address burner)',
   'function df__spawnPlayerBls(bytes proof,uint256[9] signals)',
+  'function df__changeBurnerWallet(address newBurner)',
   'function call(bytes32 resource, bytes data) payable',
   'function registerDelegation(address delegate,bytes32 control,bytes data)',
   'function unregisterDelegation(address delegate)',
@@ -55,8 +56,62 @@ const delegationTable = '0x7462776f726c640000000000000000005573657244656c6567617
 const scoreTable = '0x7462646600000000000000000000000044465853746172436f6e666967000000'
 const passTable = '0x7462646600000000000000000000000047616d65506173734e46540000000000'
 const artifactTable = '0x7462646600000000000000000000000041727469666163744e46540000000000'
+const playerTable = '0x74626466000000000000000000000000506c6179657200000000000000000000'
+const consentTable = '0x746264660000000000000000000000004275726e6572436f6e73656e74000000'
 const multicallAddress = '0xcA11bde05977b3631167028862bE2a173976CA11'
 const multicallHash = '0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891'
+
+function staticAddress(data, offset = 0) {
+  if (typeof data !== 'string' || data.length < 2 + (offset + 20) * 2) return zeroAddress
+  return getAddress('0x' + data.slice(2 + offset * 2, 2 + (offset + 20) * 2))
+}
+
+function staticUint(data, offset, size) {
+  if (typeof data !== 'string' || data.length < 2 + (offset + size) * 2) return 0n
+  return BigInt('0x' + data.slice(2 + offset * 2, 2 + (offset + size) * 2))
+}
+
+async function readSnapshot(client) {
+  const { number: blockNumber, timestamp } = await client.getBlock()
+  const code = await client.getCode({ address: multicallAddress, blockNumber })
+  if (!code || keccak256(code) !== multicallHash) throw Error('Multicall3 校验失败。')
+  return { blockNumber, timestamp, multicallAddress, allowFailure: false }
+}
+
+function worldRecord(world, table, keys = []) {
+  return { address: world, abi: recordAbi, functionName: 'getRecord', args: [table, keys] }
+}
+
+function multicallAt(snapshot) {
+  return {
+    blockNumber: snapshot.blockNumber,
+    multicallAddress: snapshot.multicallAddress,
+    allowFailure: false,
+  }
+}
+
+async function proxyConsented(client, world, player, burner) {
+  if (sameAddress(burner, zeroAddress) || sameAddress(burner, player)) return false
+  const snapshot = await readSnapshot(client)
+  const [[consent]] = await client.multicall({
+    ...multicallAt(snapshot),
+    contracts: [worldRecord(world, consentTable, [padHex(burner)])],
+  })
+  return sameAddress(staticAddress(consent), player) && staticUint(consent, 20, 8) > snapshot.timestamp
+}
+
+async function fundedProxy(client, world, player, recipient) {
+  const snapshot = await readSnapshot(client)
+  const [[profile], [consent]] = await client.multicall({
+    ...multicallAt(snapshot),
+    contracts: [
+      worldRecord(world, playerTable, [padHex(player)]),
+      worldRecord(world, consentTable, [padHex(recipient)]),
+    ],
+  })
+  if (staticUint(profile, 20, 4) !== 0n && sameAddress(staticAddress(profile), recipient)) return true
+  return sameAddress(staticAddress(consent), player) && staticUint(consent, 20, 8) > snapshot.timestamp
+}
 
 export async function validateDraft(client, draft) {
   // 请求里的 World 决定读哪一局合约，旧局取出 NFT 等收尾操作也走同一套校验。
@@ -87,12 +142,21 @@ export async function validateDraft(client, draft) {
     }
     if (Object.hasOwn(gameActions, functionName)) return gameActions[functionName]
     if (functionName === 'df__registerPlayer') {
-      if (!sameAddress(args[1], draft.from)) throw Error('注册钱包与 TagAI 钱包不一致。')
+      // 主钱包可以把自己写成 burner；已在本局声明同意的代理也可以。
+      if (!sameAddress(args[1], draft.from) &&
+          !(await proxyConsented(client, expectedWorld, draft.from, args[1])))
+        throw Error('注册 burner 必须是主钱包，或已同意绑定的代理。')
       return '注册 Dark Forest 玩家'
     }
     if (functionName === 'df__spawnPlayerBls') {
       if (args[0].length !== 1026 || args[1][0] === 0n) throw Error('出生证明格式无效。')
       return '确认 Dark Forest 出生'
+    }
+    if (functionName === 'df__changeBurnerWallet') {
+      if (sameAddress(args[0], draft.from)) return '撤销 Dark Forest 代理'
+      if (!(await proxyConsented(client, expectedWorld, draft.from, args[0])))
+        throw Error('代理尚未同意成为本局 burner。')
+      return '绑定 Dark Forest 代理'
     }
     if (functionName === 'registerDelegation') {
       const init = decodeFunctionData({ abi: parseAbi(['function authorize(address,uint64)']), data: args[2] })
@@ -104,14 +168,14 @@ export async function validateDraft(client, draft) {
     throw Error('此游戏操作尚未接入 TagAI 签名。')
   }
 
-  const { number: blockNumber, timestamp } = await client.getBlock()
-  const code = await client.getCode({ address: multicallAddress, blockNumber })
-  if (!code || keccak256(code) !== multicallHash) throw Error('Multicall3 校验失败。')
-  const fixed = { blockNumber, multicallAddress, allowFailure: false }
-  const record = (table, keys = []) => ({
-    address: expectedWorld, abi: recordAbi, functionName: 'getRecord', args: [table, keys],
-  })
+  const snapshot = await readSnapshot(client)
+  const { timestamp } = snapshot
+  const fixed = multicallAt(snapshot)
+  const record = (table, keys = []) => worldRecord(expectedWorld, table, keys)
   if (draft.data === '0x' && draft.value > 0n) {
+    // 新局把代理写成 burner；旧局仍可能走 BrowserSession 授权。
+    if (await fundedProxy(client, expectedWorld, draft.from, draft.to))
+      return '补充代理钱包测试 Gas'
     const [[system], [delegation]] = await client.multicall({ ...fixed, contracts: [
       record(systemsTable, [controlId]),
       record(delegationTable, [padHex(draft.from), padHex(draft.to)]),
