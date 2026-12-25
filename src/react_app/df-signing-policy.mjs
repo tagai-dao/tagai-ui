@@ -58,7 +58,11 @@ const artifactTable = '0x7462646600000000000000000000000041727469666163744e46540
 const multicallAddress = '0xcA11bde05977b3631167028862bE2a173976CA11'
 const multicallHash = '0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891'
 
-export async function validateDraft(client, expectedWorld, draft) {
+export async function validateDraft(client, draft) {
+  // 请求里的 World 决定读哪一局合约，旧局取出 NFT 等收尾操作也走同一套校验。
+  const expectedWorld = getAddress(draft.world)
+  const worldCode = await client.getCode({ address: expectedWorld })
+  if (!worldCode || worldCode === '0x') throw Error('当前请求的 Dark Forest 游戏局不存在。')
   if (sameAddress(draft.to, expectedWorld)) {
     const { functionName, args } = decodeFunctionData({ abi, data: draft.data })
     if (functionName === 'call') {

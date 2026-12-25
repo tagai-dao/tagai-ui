@@ -12,7 +12,6 @@ import { validateDraft } from './df-signing-policy.mjs'
 const protocol = 'df-game-sign-v1'
 // Shared Anvil test round used by the Dark Forest development client.
 const gameOrigin = 'http://127.0.0.1:18649'
-const expectedWorld = '0x925B0CDc27f710ec3a3Ae627a3F0c656358C7765'
 const rpc = 'http://127.0.0.1:8545'
 const chain = defineChain({
   id: 31337,
@@ -27,13 +26,13 @@ function parseRequest(message) {
   if (message?.protocol !== protocol || message.type !== 'request'
       || !/^[0-9a-f-]{36}$/.test(message.id) || message.chainId !== chain.id
       || !isAddress(message.from ?? '') || !isAddress(message.to ?? '')
-      || !sameAddress(message.world, expectedWorld)
+      || !isAddress(message.world ?? '')
       || typeof message.data !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(message.data)
       || message.data.length > 16000
       || typeof message.value !== 'string' || !/^0x[0-9a-f]{1,64}$/i.test(message.value))
-    throw Error('当前请求不属于已配置的 Dark Forest 本地测试局。')
+    throw Error('签名请求无效。')
   return { ...message, from: getAddress(message.from), to: getAddress(message.to),
-    value: BigInt(message.value) }
+    world: getAddress(message.world), value: BigInt(message.value) }
 }
 
 function getAccount() {
@@ -88,7 +87,7 @@ function Embedded({ draft, complete, fail, check }) {
       check()
       if (await client.getChainId() !== draft.chainId) throw Error('本地测试 RPC 链 ID 不正确。')
       await wallet.switchChain(draft.chainId)
-      const label = await validateDraft(client, expectedWorld, draft)
+      const label = await validateDraft(client, draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
       const nonce = await client.getTransactionCount({ address: draft.from, blockTag: 'pending' })
       check()
@@ -150,7 +149,7 @@ function Review() {
     setError('')
     try {
       const authenticated = await authenticateAccount(draft)
-      setAccount({ ...authenticated, label: await validateDraft(client, expectedWorld, draft) })
+      setAccount({ ...authenticated, label: await validateDraft(client, draft) })
     }
     catch (error) { setError(error.message) }
     finally { setChecking(false) }

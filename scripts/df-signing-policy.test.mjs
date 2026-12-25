@@ -14,6 +14,7 @@ const keys = ['DFXStarConfig', 'GamePassNFT', 'ArtifactNFT'].map(recordKey)
 const callsAbi = parseAbi([
   'function approve(address,uint256)',
   'function stake(uint256,address)',
+  'function withdraw(uint256)',
   'function claimExternalRewards() payable',
 ])
 
@@ -34,13 +35,16 @@ function clientFor(t, { season = true, artifacts = true } = {}) {
   }
 }
 
-const draft = (to, functionName, args = []) => ({
-  from: player, to, value: 0n,
+const draft = (to, functionName, args = [], round = world) => ({
+  from: player, to, world: round, value: 0n,
   data: encodeFunctionData({ abi: callsAbi, functionName, args }),
 })
 
 function callsOnOneSnapshot(client) {
-  assert.deepEqual(client.getCode.mock.calls.map(call => call.arguments[0]), [{ address: multicallAddress, blockNumber }])
+  assert.deepEqual(client.getCode.mock.calls.map(call => call.arguments[0]), [
+    { address: world },
+    { address: multicallAddress, blockNumber },
+  ])
   return client.multicall.mock.calls.map(({ arguments: [request] }) => {
     assert.equal(request.multicallAddress, multicallAddress)
     assert.equal(request.blockNumber, blockNumber)
@@ -54,16 +58,16 @@ const artifactReads = [[collection, 'market', undefined], [collection, 'portalOf
 
 test('approves the actual artifact market payment token, including a token different from the season token', async t => {
   const client = clientFor(t, { season: false })
-  assert.equal(await validateDraft(client, world, draft(marketToken, 'approve', [market, 50n])), '授权神器市场付款')
+  assert.equal(await validateDraft(client, draft(marketToken, 'approve', [market, 50n])), '授权神器市场付款')
   assert.deepEqual(callsOnOneSnapshot(client), [roundReads, artifactReads, [[market, 'paymentToken', undefined]]])
-  await assert.rejects(validateDraft(clientFor(t), world, draft(seasonToken, 'approve', [market, 50n])), /不属于当前/)
+  await assert.rejects(validateDraft(clientFor(t), draft(seasonToken, 'approve', [market, 50n])), /不属于当前/)
 })
 
 test('allows NFT token ID zero without treating it as a zero token allowance', async t => {
   const client = clientFor(t, { artifacts: false })
-  assert.equal(await validateDraft(client, world, draft(nft, 'approve', [locker, 0n])), '授权 NFT 质押')
+  assert.equal(await validateDraft(client, draft(nft, 'approve', [locker, 0n])), '授权 NFT 质押')
   assert.deepEqual(callsOnOneSnapshot(client), [roundReads, [[locker, 'nft', undefined]]])
-  await assert.rejects(validateDraft(clientFor(t), world, draft(seasonToken, 'approve', [silver, 0n])), /不属于当前/)
+  await assert.rejects(validateDraft(clientFor(t), draft(seasonToken, 'approve', [silver, 0n])), /不属于当前/)
 })
 
 test('routes silver approval, NFT staking and rewards without querying optional market contracts', async t => {
@@ -73,14 +77,28 @@ test('routes silver approval, NFT staking and rewards without querying optional 
     [draft(pool, 'claimExternalRewards'), '领取 Dark Forest 游戏奖励'],
   ]) {
     const client = clientFor(t, { artifacts: false })
-    assert.equal(await validateDraft(client, world, tx), label)
+    assert.equal(await validateDraft(client, tx), label)
     assert.deepEqual(callsOnOneSnapshot(client), [roundReads])
   }
 })
 
 test('stops before contract reads when Multicall3 bytecode is unverified', async t => {
   const client = clientFor(t)
-  client.getCode.mock.mockImplementation(async () => '0x1234')
-  await assert.rejects(validateDraft(client, world, draft(pool, 'claimExternalRewards')), /Multicall3 校验失败/)
-  assert.deepEqual(callsOnOneSnapshot(client), [])
+  client.getCode.mock.mockImplementation(async ({ address }) =>
+    address === world ? code : '0x1234')
+  await assert.rejects(validateDraft(client, draft(pool, 'claimExternalRewards')), /Multicall3 校验失败/)
+  assert.deepEqual(client.multicall.mock.calls, [])
+})
+
+test('reads locker and pool from the World named in the request', async t => {
+  const client = clientFor(t, { artifacts: false })
+  assert.equal(await validateDraft(client, draft(locker, 'withdraw', [0n])), '取回 Dark Forest NFT')
+  assert.deepEqual(callsOnOneSnapshot(client)[0], roundReads)
+})
+
+test('rejects a request whose World has no contract code', async t => {
+  const client = clientFor(t)
+  client.getCode.mock.mockImplementation(async () => '0x')
+  await assert.rejects(validateDraft(client, draft(pool, 'claimExternalRewards')), /游戏局不存在/)
+  assert.deepEqual(client.multicall.mock.calls, [])
 })
