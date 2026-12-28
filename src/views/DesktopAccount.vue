@@ -21,25 +21,29 @@ const bridge = (
 ).tagclawLogin;
 const challenge = ref("");
 const hex = /^[a-f0-9]{64}$/;
+const dfOrigin = "https://df.tagai.fun";
 const browserAttemptKey = "tagclaw-desktop-browser-attempt";
 type BrowserAttempt = { port: string; state: string; challenge: string; expires: number };
 const browserAttempt = ref<BrowserAttempt>();
+const destination = computed(() => ["df", "18649"].includes(browserAttempt.value?.port ?? "") ? "Dark Forest" : "TagClaw Studio");
 
 function validAttempt(attempt?: Partial<BrowserAttempt>): attempt is BrowserAttempt {
-  return typeof attempt?.port === "string" && /^[1-9][0-9]{0,4}$/.test(attempt.port) &&
-    Number(attempt.port) <= 65535 && typeof attempt.state === "string" && hex.test(attempt.state) &&
+  return typeof attempt?.port === "string" && (attempt.port === "df" ||
+    (/^[1-9][0-9]{0,4}$/.test(attempt.port) && Number(attempt.port) <= 65535)) && typeof attempt.state === "string" && hex.test(attempt.state) &&
     typeof attempt.challenge === "string" && hex.test(attempt.challenge) &&
     typeof attempt.expires === "number" && attempt.expires > Date.now();
 }
 
 async function restoreBrowserAttempt() {
-  const { studio_port: port, studio_state: state, studio_challenge: challenge } = route.query;
-  if (port !== undefined || state !== undefined || challenge !== undefined) {
+  const { studio_port, studio_state: state, studio_challenge: challenge, df_web } = route.query;
+  const port = df_web === "1" && studio_port === undefined ? "df" : studio_port;
+  if (df_web !== undefined || port !== undefined || state !== undefined || challenge !== undefined) {
     sessionStorage.removeItem(browserAttemptKey);
     const attempt = { port, state, challenge, expires: Date.now() + 5 * 60_000 };
-    if (typeof port !== "string" || typeof state !== "string" || typeof challenge !== "string" ||
+    if ((df_web !== undefined && (df_web !== "1" || studio_port !== undefined)) ||
+        studio_port === "df" || typeof port !== "string" || typeof state !== "string" || typeof challenge !== "string" ||
         !validAttempt({ port, state, challenge, expires: attempt.expires })) {
-      message.value = "此登录请求无效，请返回 Studio 重新发起。";
+      message.value = "此登录请求无效，请返回原页面重新发起。";
       return;
     }
     const approved = { port, state, challenge, expires: attempt.expires };
@@ -58,7 +62,8 @@ async function restoreBrowserAttempt() {
 }
 
 function returnToStudio(attempt: BrowserAttempt, code: string) {
-  const callback = new URL("http://127.0.0.1:" + attempt.port + "/tagclaw/desktop/callback");
+  const origin = attempt.port === "df" ? dfOrigin : "http://127.0.0.1:" + attempt.port;
+  const callback = new URL("/tagclaw/desktop/callback", origin);
   callback.hash = new URLSearchParams({ state: attempt.state, code }).toString();
   sessionStorage.removeItem(browserAttemptKey);
   location.replace(callback.href);
@@ -115,7 +120,7 @@ async function approve() {
   const attempt = browserAttempt.value;
   if (busy.value || (!bridge && !attempt) || (bridge && !challenge.value)) return;
   if (!bridge && !validAttempt(attempt)) {
-    message.value = "此登录请求已过期，请返回 Studio 重新发起。";
+    message.value = "此登录请求已过期，请返回原页面重新发起。";
     return;
   }
   const version = store.sessionVersion;
@@ -157,10 +162,10 @@ async function approve() {
     <h1 class="text-xl font-bold">登录 TagAI 主账号</h1>
     <AuthTwitter v-if="!player?.accessToken" desktop />
     <template v-else-if="browserAttempt">
-      <p>将使用 {{ player.twitterName || player.twitterId }} 登录 TagClaw Studio。</p>
+      <p>将使用 {{ player.twitterName || player.twitterId }} 登录 {{ destination }}。</p>
       <button type="button" class="mt-4 rounded-lg border px-4 py-2"
         :disabled="busy || (modal.modalVisible && modal.modalType === GlobalModalType.CreateUserInfo)"
-        @click="approve">{{ busy ? "正在授权…" : "继续到 TagClaw Studio" }}</button>
+        @click="approve">{{ busy ? "正在授权…" : "继续到 " + destination }}</button>
     </template>
     <template v-else-if="bridge">
       <p>{{ busy ? "正在返回 TagClaw Desktop…" : "已登录 TagAI" }}</p>

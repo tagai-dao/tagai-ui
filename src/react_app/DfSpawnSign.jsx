@@ -4,6 +4,8 @@ import { PrivyProvider, usePrivy, useSendTransaction, useWallets } from '@privy-
 import {
   createPublicClient, defineChain, getAddress, http, isAddress, toHex,
 } from 'viem'
+import { bsc } from 'viem/chains'
+import { acceptsGameRequest, checkPublishedRound, gameOriginForChain } from './df-origins.mjs'
 import { PrivyConfig } from '@/config'
 import { findConnectedEmbeddedWallet } from './embeddedWallet.mjs'
 import './studio-token.css'
@@ -11,20 +13,25 @@ import { validateDraft } from './df-signing-policy.mjs'
 
 const protocol = 'df-game-sign-v1'
 // Shared Anvil test round used by the Dark Forest development client.
-const gameOrigin = 'http://127.0.0.1:18649'
 const rpc = 'http://127.0.0.1:8545'
-const chain = defineChain({
+const localChain = defineChain({
   id: 31337,
   name: 'Dark Forest 本地测试链',
   nativeCurrency: { name: 'Test ETH', symbol: 'ETH', decimals: 18 },
   rpcUrls: { default: { http: [rpc] } },
 })
-const client = createPublicClient({ chain, transport: http(rpc, { batch: false }) })
+const localClient = createPublicClient({ chain: localChain, transport: http(rpc, { batch: false }) })
+const bscClient = createPublicClient({ chain: bsc, transport: http('https://bsc.publicnode.com', { batch: false }) })
+function gameClient(chainId) {
+  if (chainId === bsc.id) return bscClient
+  if (chainId === localChain.id) return localClient
+  throw Error('不支持此游戏网络。')
+}
 const sameAddress = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase()
 
 function parseRequest(message) {
   if (message?.protocol !== protocol || message.type !== 'request'
-      || !/^[0-9a-f-]{36}$/.test(message.id) || message.chainId !== chain.id
+      || !/^[0-9a-f-]{36}$/.test(message.id) || !gameOriginForChain(message.chainId)
       || !isAddress(message.from ?? '') || !isAddress(message.to ?? '')
       || !isAddress(message.world ?? '')
       || typeof message.data !== 'string' || !/^0x(?:[0-9a-f]{2})*$/i.test(message.data)
@@ -85,7 +92,9 @@ function Embedded({ draft, complete, fail, check }) {
     setBusy(true)
     try {
       check()
-      if (await client.getChainId() !== draft.chainId) throw Error('本地测试 RPC 链 ID 不正确。')
+      const client = gameClient(draft.chainId)
+      if (await client.getChainId() !== draft.chainId) throw Error('游戏 RPC 链 ID 不正确。')
+      await checkPublishedRound(draft)
       await wallet.switchChain(draft.chainId)
       const label = await validateDraft(client, draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
@@ -126,7 +135,9 @@ function Review() {
   const pending = useRef(null)
   useEffect(() => {
     function receive(event) {
-      if (event.origin !== gameOrigin || event.source !== window.opener || event.data?.protocol !== protocol) return
+      if (!window.opener || event.source !== window.opener || event.data?.protocol !== protocol ||
+          !acceptsGameRequest(event.origin, event.data.chainId)) return
+      const gameOrigin = event.origin
       const id = event.data.id
       try {
         if (pending.current === id) return
@@ -148,6 +159,9 @@ function Review() {
     setChecking(true)
     setError('')
     try {
+      const client = gameClient(draft.chainId)
+      if (await client.getChainId() !== draft.chainId) throw Error('游戏 RPC 链 ID 不正确。')
+      await checkPublishedRound(draft)
       const authenticated = await authenticateAccount(draft)
       setAccount({ ...authenticated, label: await validateDraft(client, draft) })
     }
@@ -162,7 +176,7 @@ function Review() {
   }
   function finish(result) {
     if (pending.current !== draft.id) return
-    window.opener?.postMessage({ protocol, id: draft.id, ...result }, gameOrigin)
+    window.opener?.postMessage({ protocol, id: draft.id, ...result }, gameOriginForChain(draft.chainId))
     pending.current = null
     setAccount(null)
     setDraft(null)
@@ -174,14 +188,15 @@ function Review() {
   function fail(error) {
     finish({ type: 'error', error })
   }
-  if (!window.opener) return <p role="alert">请从已配置的 Dark Forest 本地测试页面发起签名。</p>
+  if (!window.opener) return <p role="alert">请从Dark Forest 游戏页面发起签名。</p>
   if (!draft) return <p>正在等待 Dark Forest 提交下一笔签名请求。</p>
+  const chain = gameClient(draft.chainId).chain
   return <>
     <h1>{account?.label || '确认 Dark Forest 交易'}</h1>
     <p>网络 · {chain.name}（{draft.chainId}）</p>
     <p>钱包 · <code>{draft.from}</code></p>
     <p>目标 · <code>{draft.to}</code></p>
-    <p>测试原生币 · {String(draft.value)} wei</p>
+    <p>{chain.nativeCurrency.symbol} · {String(draft.value)} wei</p>
     {checking && <p role="status">正在核对 TagAI 账号与钱包类型…</p>}
     {error && <>
       <p role="alert">{error}</p>
