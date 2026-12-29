@@ -196,8 +196,8 @@ test('funds a consented or already bound proxy without BrowserSession', async t 
 // Matching fixture in Dark Forest's proxyFunding.test.ts. No real wallet or RPC.
 const recipient = '0x183f1a1582B94da9382e28369D337B1EEe0967d5'
 const initial = {
-  from: player, to: recipient, world, data: '0x', value: parseEther('0.005'), chainId: 56,
-  funding: { nonce: 4, expires: 1300, signature: '0x06049748f91a583d4d5b83aa7ff15308755b76fc52cafc440e7e17b394156b470033c8c689d1ee865ed159b9ee2346c8a5fe5fd3b264362093a49ccaa63b53961c' },
+  from: player, to: recipient, world, data: '0x', value: parseEther('0.01'), chainId: 56,
+  funding: { nonce: 4, expires: 1300, signature: '0x02ecf5f4c7db7313865ff711a275246ca46fb6985ebf5bf0c505bb926653aa5d04d89b2aab03bb7d32e4ab1a4fae955d23f8b7a11408f2942c361e20e2962de31c' },
 }
 
 test('checks the initial funding proof and both balances at one verified block', async t => {
@@ -219,6 +219,13 @@ test('checks the initial funding proof and both balances at one verified block',
     [multicallAddress, 'getEthBalance', [player]], [multicallAddress, 'getEthBalance', [recipient]],
   ])
   assert.deepEqual(client.getTransactionCount.mock.calls[0].arguments[0], { address: player, blockTag: 'pending' })
+})
+
+test('rejects the formerly valid 0.005 BNB proof even if its nonce and expiry still match', async t => {
+  const funding = { ...initial.funding, signature: '0x06049748f91a583d4d5b83aa7ff15308755b76fc52cafc440e7e17b394156b470033c8c689d1ee865ed159b9ee2346c8a5fe5fd3b264362093a49ccaa63b53961c' }
+  for (const value of [parseEther('0.005'), initial.value]) {
+    await assert.rejects(validateDraft(burnerClient(t), { ...initial, value, funding }), /首次充值凭证无效/)
+  }
 })
 
 test('rejects unproven, modified, expired, replayed or unnecessary first transfers', async t => {

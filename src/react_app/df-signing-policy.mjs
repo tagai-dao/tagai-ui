@@ -103,7 +103,7 @@ async function checkFundingProof(client, draft, timestamp) {
   const { from, to, world, chainId, value, funding } = draft
   const { nonce, expires, signature } = funding ?? {}
   const invalid = Error('首次充值凭证无效或已过期，请从游戏重新发起。')
-  if (value !== parseEther('0.005') || ![56, 31337].includes(chainId) || chainId !== client.chain.id ||
+  if (value !== parseEther('0.01') || ![56, 31337].includes(chainId) || chainId !== client.chain.id ||
       !Number.isSafeInteger(nonce) || nonce < 0 || !Number.isSafeInteger(expires) ||
       BigInt(expires) <= timestamp || BigInt(expires) > timestamp + 300n ||
       !/^0x[0-9a-f]{130}$/i.test(signature ?? '')) throw invalid
