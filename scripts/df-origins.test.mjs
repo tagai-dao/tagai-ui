@@ -23,6 +23,11 @@ test('only accepts published current or previous BSC worlds', async t => {
   await checkPublishedRound({ chainId: 56, world })
   await checkPublishedRound({ chainId: 56, world: previous })
   await assert.rejects(checkPublishedRound({ chainId: 56, world: '0x' + '3'.repeat(40) }))
+  await assert.rejects(checkPublishedRound({ chainId: 56, world: previous, funding: {} }))
+  await checkPublishedRound({ chainId: 56, world, funding: {} })
+  round.status = 'pending'
+  await assert.rejects(checkPublishedRound({ chainId: 56, world }))
+  delete round.status
   round.chainId = 31337
   await assert.rejects(checkPublishedRound({ chainId: 56, world }))
 })

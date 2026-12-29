@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { concatHex, encodeFunctionData, parseAbi, toHex, zeroAddress } from 'viem'
+import { concatHex, encodeFunctionData, padHex, parseAbi, parseEther, toHex, zeroAddress } from 'viem'
 import { validateDraft } from '../src/react_app/df-signing-policy.mjs'
 
 const addr = number => toHex(number, { size: 20 })
@@ -42,7 +42,7 @@ const draft = (to, functionName, args = [], round = world) => ({
 
 function callsOnOneSnapshot(client) {
   assert.deepEqual(client.getCode.mock.calls.map(call => call.arguments[0]), [
-    { address: world },
+    { address: world, blockNumber },
     { address: multicallAddress, blockNumber },
   ])
   return client.multicall.mock.calls.map(({ arguments: [request] }) => {
@@ -118,15 +118,25 @@ const playerRecord = (burner, index = 1) =>
   concatHex([burner, toHex(index, { size: 4 }), toHex(1, { size: 8 })])
 const consentRecord = (owner, expires) => concatHex([owner, toHex(expires, { size: 8 })])
 
-function burnerClient(t, { consent, profile } = {}) {
+function burnerClient(t, { consent, profile, balance = parseEther('1'), recipientBalance = 0n,
+  owner = zeroAddress, proxyPlayer = toHex(0, { size: 32 }), ended = false,
+  paused = false, nonce = 4, timestamp = 1000n } = {}) {
   return {
-    getBlock: async () => ({ number: blockNumber, timestamp: 1000n }),
-    getCode: t.mock.fn(async () => code),
+    chain: { id: 56 },
+    getBlock: t.mock.fn(async () => ({ number: blockNumber, timestamp })),
+    getCode: t.mock.fn(async ({ address }) => [world, multicallAddress].includes(address) ? code : undefined),
+    getTransactionCount: t.mock.fn(async () => nonce),
+    getGasPrice: async () => 1000000000n,
     multicall: t.mock.fn(async request => request.contracts.map(call => {
-      const table = call.args[0]
-      if (table === recordKey('BurnerConsent')) return record(consent ?? '0x')
-      if (table === recordKey('Player')) return record(profile ?? '0x')
-      return record('0x')
+      if (call.functionName === 'df__gameEnded') return ended
+      if (call.functionName === 'getEthBalance') return call.args[0] === player ? balance : recipientBalance
+      const [table, [key]] = call.args
+      if (table === recordKey('BurnerConsent')) return record(consent ?? consentRecord(zeroAddress, 0))
+      if (table === recordKey('Player')) return record(key === padHex(player) ?
+        (profile ?? toHex(0, { size: 32 })) : proxyPlayer)
+      if (table === recordKey('BurnerToPlayer')) return record(owner)
+      if (table === recordKey('Ticker')) return record(toHex(Number(paused), { size: 25 }))
+      throw Error('unexpected contract read')
     })),
   }
 }
@@ -169,16 +179,63 @@ test('funds a consented or already bound proxy without BrowserSession', async t 
   const consented = burnerClient(t, { consent: consentRecord(player, 2000) })
   assert.equal(
     await validateDraft(consented, { from: player, to: proxy, world, value: 1n, data: '0x' }),
-    '补充代理钱包测试 Gas',
+    '补充代理钱包 Gas',
   )
-  const bound = burnerClient(t, { profile: playerRecord(proxy) })
+  const bound = burnerClient(t, { profile: playerRecord(proxy), owner: player })
   assert.equal(
     await validateDraft(bound, { from: player, to: proxy, world, value: 1n, data: '0x' }),
-    '补充代理钱包测试 Gas',
+    '补充代理钱包 Gas',
   )
   const stranger = burnerClient(t)
   await assert.rejects(
     validateDraft(stranger, { from: player, to: proxy, world, value: 1n, data: '0x' }),
     /不是本局已授权的代理钱包/,
   )
+})
+
+// Matching fixture in Dark Forest's proxyFunding.test.ts. No real wallet or RPC.
+const recipient = '0x183f1a1582B94da9382e28369D337B1EEe0967d5'
+const initial = {
+  from: player, to: recipient, world, data: '0x', value: parseEther('0.005'), chainId: 56,
+  funding: { nonce: 4, expires: 1300, signature: '0x06049748f91a583d4d5b83aa7ff15308755b76fc52cafc440e7e17b394156b470033c8c689d1ee865ed159b9ee2346c8a5fe5fd3b264362093a49ccaa63b53961c' },
+}
+
+test('checks the initial funding proof and both balances at one verified block', async t => {
+  const client = burnerClient(t)
+  assert.equal(await validateDraft(client, initial), '首次为本机代理钱包补充 Gas')
+  assert.equal(client.getBlock.mock.callCount(), 1)
+  assert.deepEqual(client.getCode.mock.calls.map(c => c.arguments[0]), [
+    { address: world, blockNumber }, { address: multicallAddress, blockNumber }, { address: recipient, blockNumber },
+  ])
+  assert.equal(client.multicall.mock.callCount(), 1)
+  const [{ arguments: [request] }] = client.multicall.mock.calls
+  assert.equal(request.allowFailure, false)
+  assert.equal(request.blockNumber, blockNumber)
+  assert.equal(request.multicallAddress, multicallAddress)
+  const row = (name, address) => [world, 'getRecord', [recordKey(name), address ? [padHex(address)] : []]]
+  assert.deepEqual(request.contracts.map(({ address, functionName, args }) => [address, functionName, args]), [
+    row('Player', player), row('BurnerConsent', recipient), row('Player', recipient), row('BurnerToPlayer', recipient),
+    [world, 'df__gameEnded', undefined], row('Ticker'),
+    [multicallAddress, 'getEthBalance', [player]], [multicallAddress, 'getEthBalance', [recipient]],
+  ])
+  assert.deepEqual(client.getTransactionCount.mock.calls[0].arguments[0], { address: player, blockTag: 'pending' })
+})
+
+test('rejects unproven, modified, expired, replayed or unnecessary first transfers', async t => {
+  for (const fields of [
+    { funding: undefined }, { from: proxy }, { to: proxy }, { to: player }, { to: zeroAddress },
+    { value: 1n }, { chainId: 31337 }, { data: '0x01' },
+    { funding: { ...initial.funding, expires: 1299 } }, { funding: { ...initial.funding, signature: '0x' } },
+  ]) await assert.rejects(validateDraft(burnerClient(t), { ...initial, ...fields }))
+  for (const options of [
+    { nonce: 5 }, { timestamp: 1300n }, { balance: 0n }, { balance: initial.value + 10n },
+    { recipientBalance: parseEther('0.001') }, { owner: proxy }, { paused: true },
+    { ended: true }, { profile: '0x' }, { proxyPlayer: playerRecord(player) },
+  ]) await assert.rejects(validateDraft(burnerClient(t, options), initial))
+  const failure = burnerClient(t)
+  failure.multicall.mock.mockImplementation(async () => { throw Error('missing record') })
+  await assert.rejects(validateDraft(failure, initial), /missing record/)
+  const contract = burnerClient(t)
+  contract.getCode.mock.mockImplementation(async () => code)
+  await assert.rejects(validateDraft(contract, initial), /代理钱包/)
 })

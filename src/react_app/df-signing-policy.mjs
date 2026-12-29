@@ -1,4 +1,4 @@
-import { decodeFunctionData, getAddress, keccak256, padHex, parseAbi, zeroAddress } from 'viem'
+import { decodeFunctionData, getAddress, keccak256, padHex, parseAbi, parseEther, recoverTypedDataAddress, zeroAddress } from 'viem'
 import gameCalls from './df-game-calls.json' with { type: 'json' }
 
 const abi = parseAbi([
@@ -6,8 +6,6 @@ const abi = parseAbi([
   'function df__spawnPlayerBls(bytes proof,uint256[9] signals)',
   'function df__changeBurnerWallet(address newBurner)',
   'function call(bytes32 resource, bytes data) payable',
-  'function registerDelegation(address delegate,bytes32 control,bytes data)',
-  'function unregisterDelegation(address delegate)',
   'function df__buyJunk(uint256) payable',
   'function df__buySilver(uint256,uint8,uint256,uint256) payable',
   'function df__depositArtifact(uint256,uint256)',
@@ -49,15 +47,15 @@ const nftAbi = parseAbi([
   'function nativePrice() view returns(uint256)',
   'function quoteNormalNativeFee() view returns(uint256)',
 ])
-const controlAbi = parseAbi(['function world() view returns(address)', 'function grants(address) view returns(address,uint64)'])
-const controlId = '0x7379646600000000000000000000000042726f7773657253657373696f6e0000'
-const systemsTable = '0x7462776f726c6400000000000000000053797374656d73000000000000000000'
-const delegationTable = '0x7462776f726c640000000000000000005573657244656c65676174696f6e436f'
 const scoreTable = '0x7462646600000000000000000000000044465853746172436f6e666967000000'
 const passTable = '0x7462646600000000000000000000000047616d65506173734e46540000000000'
 const artifactTable = '0x7462646600000000000000000000000041727469666163744e46540000000000'
 const playerTable = '0x74626466000000000000000000000000506c6179657200000000000000000000'
 const consentTable = '0x746264660000000000000000000000004275726e6572436f6e73656e74000000'
+const burnerTable = '0x746264660000000000000000000000004275726e6572546f506c617965720000'
+const tickerTable = '0x746264660000000000000000000000005469636b657200000000000000000000'
+const balanceAbi = parseAbi(['function getEthBalance(address) view returns(uint256)'])
+const gameEndedAbi = parseAbi(['function df__gameEnded() view returns(bool)'])
 const multicallAddress = '0xcA11bde05977b3631167028862bE2a173976CA11'
 const multicallHash = '0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891'
 
@@ -71,8 +69,7 @@ function staticUint(data, offset, size) {
   return BigInt('0x' + data.slice(2 + offset * 2, 2 + (offset + size) * 2))
 }
 
-async function readSnapshot(client) {
-  const { number: blockNumber, timestamp } = await client.getBlock()
+async function readSnapshot(client, { number: blockNumber, timestamp }) {
   const code = await client.getCode({ address: multicallAddress, blockNumber })
   if (!code || keccak256(code) !== multicallHash) throw Error('Multicall3 校验失败。')
   return { blockNumber, timestamp, multicallAddress, allowFailure: false }
@@ -90,9 +87,9 @@ function multicallAt(snapshot) {
   }
 }
 
-async function proxyConsented(client, world, player, burner) {
+async function proxyConsented(client, world, player, burner, block) {
   if (sameAddress(burner, zeroAddress) || sameAddress(burner, player)) return false
-  const snapshot = await readSnapshot(client)
+  const snapshot = await readSnapshot(client, block)
   const [[consent]] = await client.multicall({
     ...multicallAt(snapshot),
     contracts: [worldRecord(world, consentTable, [padHex(burner)])],
@@ -100,23 +97,80 @@ async function proxyConsented(client, world, player, burner) {
   return sameAddress(staticAddress(consent), player) && staticUint(consent, 20, 8) > snapshot.timestamp
 }
 
-async function fundedProxy(client, world, player, recipient) {
-  const snapshot = await readSnapshot(client)
-  const [[profile], [consent]] = await client.multicall({
+// The game signs this with the new, locally stored proxy key. The main wallet
+// still confirms the transfer and the World still requires on-chain consent.
+async function checkFundingProof(client, draft, timestamp) {
+  const { from, to, world, chainId, value, funding } = draft
+  const { nonce, expires, signature } = funding ?? {}
+  const invalid = Error('首次充值凭证无效或已过期，请从游戏重新发起。')
+  if (value !== parseEther('0.005') || ![56, 31337].includes(chainId) || chainId !== client.chain.id ||
+      !Number.isSafeInteger(nonce) || nonce < 0 || !Number.isSafeInteger(expires) ||
+      BigInt(expires) <= timestamp || BigInt(expires) > timestamp + 300n ||
+      !/^0x[0-9a-f]{130}$/i.test(signature ?? '')) throw invalid
+  const signer = await recoverTypedDataAddress({
+    domain: { name: 'Dark Forest Proxy Funding', version: '1', chainId, verifyingContract: world },
+    types: { ProxyFunding: [
+      { name: 'player', type: 'address' },
+      { name: 'proxy', type: 'address' },
+      { name: 'amount', type: 'uint256' },
+      { name: 'nonce', type: 'uint256' },
+      { name: 'expires', type: 'uint256' },
+    ] },
+    primaryType: 'ProxyFunding',
+    message: { player: from, proxy: to, amount: value, nonce: BigInt(nonce), expires: BigInt(expires) },
+    signature,
+  })
+  if (!sameAddress(signer, to) ||
+      await client.getTransactionCount({ address: from, blockTag: 'pending' }) !== nonce)
+    throw invalid
+}
+
+async function validateFunding(client, draft, snapshot) {
+  const { from, to, world, value, funding } = draft
+  const { blockNumber, timestamp } = snapshot
+  const invalid = Error('充值地址不是本局已授权的代理钱包。')
+  if ([from, zeroAddress, world].some(address => sameAddress(address, to))) throw invalid
+  const code = await client.getCode({ address: to, blockNumber })
+  if (code && code !== '0x') throw invalid
+  const key = [padHex(to)]
+  const balance = address => ({ address: multicallAddress, abi: balanceAbi, functionName: 'getEthBalance', args: [address] })
+  const [[profile], [consent], [proxy], [owner], ended, [ticker], mainBalance, proxyBalance] = await client.multicall({
     ...multicallAt(snapshot),
     contracts: [
-      worldRecord(world, playerTable, [padHex(player)]),
-      worldRecord(world, consentTable, [padHex(recipient)]),
+      worldRecord(world, playerTable, [padHex(from)]),
+      worldRecord(world, consentTable, key),
+      worldRecord(world, playerTable, key),
+      worldRecord(world, burnerTable, key),
+      { address: world, abi: gameEndedAbi, functionName: 'df__gameEnded' },
+      worldRecord(world, tickerTable),
+      balance(from), balance(to),
     ],
   })
-  if (staticUint(profile, 20, 4) !== 0n && sameAddress(staticAddress(profile), recipient)) return true
-  return sameAddress(staticAddress(consent), player) && staticUint(consent, 20, 8) > snapshot.timestamp
+  if (profile.length !== 66 || consent.length !== 58 || proxy.length !== 66 || owner.length !== 42 ||
+      typeof mainBalance !== 'bigint' || typeof proxyBalance !== 'bigint' || ticker.length !== 52)
+    throw Error('无法核对游戏局及钱包余额。')
+  if (ended !== false || !ticker.endsWith('00')) throw Error('本局暂停或已经结束，无法给代理充值。')
+  if (BigInt(proxy) !== 0n) throw invalid
+  const bound = staticUint(profile, 20, 4) !== 0n && sameAddress(staticAddress(profile), to) && sameAddress(owner, from)
+  const consented = sameAddress(staticAddress(consent), from) && staticUint(consent, 20, 8) > timestamp
+  if (funding !== undefined) {
+    if (proxyBalance >= parseEther('0.001') || !sameAddress(owner, zeroAddress)) throw invalid
+    await checkFundingProof(client, draft, timestamp)
+  } else if (!bound && !(consented && sameAddress(owner, zeroAddress))) {
+    throw invalid
+  }
+  const gasPrice = await client.getGasPrice()
+  if (mainBalance < value + 21000n * gasPrice || mainBalance <= value)
+    throw Error('主钱包余额不足，请先自行给主钱包充值，并预留手续费。')
+  return funding ? '首次为本机代理钱包补充 Gas' : '补充代理钱包 Gas'
 }
 
 export async function validateDraft(client, draft) {
-  // 请求里的 World 决定读哪一局合约，旧局取出 NFT 等收尾操作也走同一套校验。
+  if (draft.funding !== undefined && (draft.data !== '0x' || draft.value <= 0n))
+    throw Error('充值凭证仅适用于代理 Gas 转账。')
   const expectedWorld = getAddress(draft.world)
-  const worldCode = await client.getCode({ address: expectedWorld })
+  const block = await client.getBlock()
+  const worldCode = await client.getCode({ address: expectedWorld, blockNumber: block.number })
   if (!worldCode || worldCode === '0x') throw Error('当前请求的 Dark Forest 游戏局不存在。')
   if (sameAddress(draft.to, expectedWorld)) {
     const { functionName, args } = decodeFunctionData({ abi, data: draft.data })
@@ -144,7 +198,7 @@ export async function validateDraft(client, draft) {
     if (functionName === 'df__registerPlayer') {
       // 主钱包可以把自己写成 burner；已在本局声明同意的代理也可以。
       if (!sameAddress(args[1], draft.from) &&
-          !(await proxyConsented(client, expectedWorld, draft.from, args[1])))
+          !(await proxyConsented(client, expectedWorld, draft.from, args[1], block)))
         throw Error('注册 burner 必须是主钱包，或已同意绑定的代理。')
       return '注册 Dark Forest 玩家'
     }
@@ -154,43 +208,18 @@ export async function validateDraft(client, draft) {
     }
     if (functionName === 'df__changeBurnerWallet') {
       if (sameAddress(args[0], draft.from)) return '撤销 Dark Forest 代理'
-      if (!(await proxyConsented(client, expectedWorld, draft.from, args[0])))
+      if (!(await proxyConsented(client, expectedWorld, draft.from, args[0], block)))
         throw Error('代理尚未同意成为本局 burner。')
       return '绑定 Dark Forest 代理'
     }
-    if (functionName === 'registerDelegation') {
-      const init = decodeFunctionData({ abi: parseAbi(['function authorize(address,uint64)']), data: args[2] })
-      if (args[1] !== controlId || !sameAddress(init.args[0], args[0]))
-        throw Error('游戏代理授权参数不匹配。')
-      return '授权 Dark Forest 代理'
-    }
-    if (functionName === 'unregisterDelegation') return '撤销 Dark Forest 代理授权'
     throw Error('此游戏操作尚未接入 TagAI 签名。')
   }
 
-  const snapshot = await readSnapshot(client)
-  const { timestamp } = snapshot
+  const snapshot = await readSnapshot(client, block)
   const fixed = multicallAt(snapshot)
   const record = (table, keys = []) => worldRecord(expectedWorld, table, keys)
-  if (draft.data === '0x' && draft.value > 0n) {
-    // 新局把代理写成 burner；旧局仍可能走 BrowserSession 授权。
-    if (await fundedProxy(client, expectedWorld, draft.from, draft.to))
-      return '补充代理钱包测试 Gas'
-    const [[system], [delegation]] = await client.multicall({ ...fixed, contracts: [
-      record(systemsTable, [controlId]),
-      record(delegationTable, [padHex(draft.from), padHex(draft.to)]),
-    ] })
-    if (system.length !== 44 || delegation !== controlId)
-      throw Error('充值地址不是本局已授权的代理钱包。')
-    const address = getAddress(system.slice(0, 42))
-    const [world, [delegate, expires]] = await client.multicall({ ...fixed, contracts: [
-      { address, abi: controlAbi, functionName: 'world' },
-      { address, abi: controlAbi, functionName: 'grants', args: [draft.from] },
-    ] })
-    if (!sameAddress(world, expectedWorld) || !sameAddress(delegate, draft.to) || expires <= timestamp)
-      throw Error('充值地址不是本局已授权的代理钱包。')
-    return '补充代理钱包测试 Gas'
-  }
+  if (draft.data === '0x' && draft.value > 0n)
+    return validateFunding(client, draft, snapshot)
 
   const { functionName, args } = decodeFunctionData({ abi: assetsAbi, data: draft.data })
   const [[config], [pass], [artifact]] = await client.multicall({
@@ -266,5 +295,5 @@ export async function validateDraft(client, draft) {
       if (draft.value === fee) return '购买本局 NFT'
     }
   }
-  throw Error('该交易目标或操作不属于当前 Dark Forest 测试局。')
+  throw Error('该交易目标或操作不属于当前 Dark Forest 游戏局。')
 }

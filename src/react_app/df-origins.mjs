@@ -18,8 +18,9 @@ export async function checkPublishedRound(draft) {
   })
   if (!response.ok) throw Error('无法核对 Dark Forest 正式游戏局。')
   const round = await response.json()
-  if (round.origin !== dfOrigin || round.chainId !== 56 ||
-      ![round, ...(round.previousRounds ?? [])].some(item =>
+  const allowed = draft.funding !== undefined ? [round] : [round, ...(round.previousRounds ?? [])]
+  if (round.status === 'pending' || round.origin !== dfOrigin || round.chainId !== 56 ||
+      !allowed.some(item =>
         typeof item.world === 'string' && item.world.toLowerCase() === draft.world.toLowerCase()))
     throw Error('此 World 不在 Dark Forest 正式游戏局列表中。')
 }

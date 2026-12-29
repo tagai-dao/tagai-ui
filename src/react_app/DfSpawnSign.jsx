@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PrivyProvider, usePrivy, useSendTransaction, useWallets } from '@privy-io/react-auth'
 import {
-  createPublicClient, defineChain, getAddress, http, isAddress, toHex,
+  createPublicClient, defineChain, formatEther, getAddress, http, isAddress, toHex,
 } from 'viem'
 import { bsc } from 'viem/chains'
 import { acceptsGameRequest, checkPublishedRound, gameOriginForChain } from './df-origins.mjs'
@@ -99,6 +99,8 @@ function Embedded({ draft, complete, fail, check }) {
       const label = await validateDraft(client, draft)
       if (label !== draft.label) throw Error('待签名操作已变化。')
       const nonce = await client.getTransactionCount({ address: draft.from, blockTag: 'pending' })
+      if (draft.funding && draft.funding.nonce !== nonce)
+        throw Error('主钱包交易已变化，请重新发起充值。')
       check()
       const { hash } = await sendTransaction({
         from: draft.from,
@@ -195,8 +197,9 @@ function Review() {
     <h1>{account?.label || '确认 Dark Forest 交易'}</h1>
     <p>网络 · {chain.name}（{draft.chainId}）</p>
     <p>钱包 · <code>{draft.from}</code></p>
-    <p>目标 · <code>{draft.to}</code></p>
-    <p>{chain.nativeCurrency.symbol} · {String(draft.value)} wei</p>
+    <p>{draft.data === '0x' ? '收款代理' : '目标'} · <code>{draft.to}</code></p>
+    <p>金额 · {formatEther(draft.value)} {chain.nativeCurrency.symbol}</p>
+    {draft.funding && <p>请核对游戏中显示的本机代理地址。确认后将从上方主钱包转出 {formatEther(draft.value)} {chain.nativeCurrency.symbol}，另付网络手续费。转账完成后还需单独确认绑定或注册。</p>}
     {checking && <p role="status">正在核对 TagAI 账号与钱包类型…</p>}
     {error && <>
       <p role="alert">{error}</p>
