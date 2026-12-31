@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { concatHex, encodeFunctionData, padHex, parseAbi, parseEther, toHex, zeroAddress } from 'viem'
+import { concatHex, encodeAbiParameters, encodeFunctionData, keccak256, padHex, parseAbi, parseAbiParameters, parseEther, toHex, zeroAddress, zeroHash } from 'viem'
 import { validateDraft } from '../src/react_app/df-signing-policy.mjs'
 
 const addr = number => toHex(number, { size: 20 })
@@ -245,4 +245,102 @@ test('rejects unproven, modified, expired, replayed or unnecessary first transfe
   const contract = burnerClient(t)
   contract.getCode.mock.mockImplementation(async () => code)
   await assert.rejects(validateDraft(contract, initial), /代理钱包/)
+})
+
+const aipro = '0xfA81C13f979f0dff4A40B68c4aba147fA0723333'
+const uni = '0x1906c1d672b88cd1b9ac7593301ca990f94eae07'
+const pcs = '0xd9C500DfF816a1Da21A48A732d3498Bf09dc9AEB'
+const pump = '0x97f35B4631F4FFBF8050B17fAd6579D6F60A289D'
+const manager = '0xa0FfB9c1CE1Fe56963B0321B32E7A0302114058b'
+const keyTypes = ['(address,address,uint24,int24,address)', '(address,address,address,address,uint24,bytes32)']
+const poolKeys = [
+  [zeroAddress, aipro, 2500, 25, zeroAddress],
+  [zeroAddress, aipro, factory, manager, 500, zeroHash],
+]
+const encode = (types, args) => encodeAbiParameters(parseAbiParameters(types), args)
+const shopAbi = parseAbi(['function execute(bytes,bytes[],uint256) payable', 'function buyNextNFT() payable', 'function buySpecificNFT(uint256) payable'])
+
+function shopClient(t, overrides = {}) {
+  const client = clientFor(t, { artifacts: false })
+  const fields = {
+    createdTokens: true, listed: false, listingPending: false,
+    v4PoolId: keccak256(encode(keyTypes[1], [poolKeys[1]])),
+    quoteExactInputSingle: [1000n, 300n], nft, ammVault: vault,
+    collection: nft, active: true, communityToken: aipro, tokensPerNFT: parseEther('100000'),
+    quoteNormalNativeFee: 15n, quoteSpecificNativeFee: 35n, decimals: 18,
+    oldestTokenId: 8n, inInventory: true, ...overrides,
+  }
+  const config = concatHex([pool, aipro, factory, community, silver, '0x0000'])
+  client.chain = { id: 56 }
+  client.multicall.mock.mockImplementation(async ({ contracts }) =>
+    contracts[0].functionName === 'getRecord'
+      ? [record(config), record(locker), record('0x')]
+      : contracts.map(call => fields[call.functionName]))
+  return client
+}
+
+function directOrder({ listed = false, key = poolKeys[+listed], command = '0x10', actions = '0x060c0f',
+  value = 50n, token = aipro, min = 995n, deadline = 1200n, hook = '0x', direction = true } = {}) {
+  const payload = encode('bytes,bytes[]', [actions, [
+    encode('(' + keyTypes[+listed] + ',bool,uint128,uint128,bytes)', [[key, direction, 50n, min, hook]]),
+    encode('address,uint256', [zeroAddress, 50n]),
+    encode('address,uint256', [token, min]),
+  ]])
+  const data = encodeFunctionData({ abi: shopAbi, functionName: 'execute', args: [command, [payload], deadline] })
+  return { from: player, to: listed ? pcs : uni, world, data, value, chainId: 56 }
+}
+
+test('checks the single native pool and exact swap on the pinned BSC snapshot', async t => {
+  for (const listed of [false, true]) {
+    const client = shopClient(t, { listed })
+    const result = await validateDraft(client, directOrder({ listed }))
+    assert.match(result, listed ? /PancakeSwap/ : /Uniswap v4 0.25%/)
+    const calls = callsOnOneSnapshot(client)
+    assert.deepEqual(calls.slice(0, 2), [roundReads, [
+      [pump, 'createdTokens', [aipro]],
+      [aipro, 'listed', undefined], [aipro, 'listingPending', undefined], [aipro, 'v4PoolId', undefined],
+    ]])
+    assert.equal(calls[2].length, 1)
+    const [quoter, method, [[poolKey, direction, amount, hook]]] = calls[2][0]
+    assert.equal(quoter, listed ? '0xd0737C9762912dD34c3271197E362Aa736Df0926' : '0x95C086d7fE28AdD842ee220fef225a777474d781')
+    assert.equal(method, 'quoteExactInputSingle')
+    assert.deepEqual(Object.values(poolKey), poolKeys[+listed])
+    assert.deepEqual([direction, amount, hook], [true, 50n, '0x'])
+  }
+})
+
+test('rejects different recipients, extra commands, sales, wrong amounts, stale or unprotected bids', async t => {
+  for (const edit of [
+    { token: player }, { direction: false }, { value: 51n }, { deadline: 999n }, { min: 0n },
+    { min: 1n }, { min: 1001n }, { command: '0x1004' }, { actions: '0x060c0f04' },
+    { hook: '0x01' }, { key: [zeroAddress, aipro, 3000, 25, zeroAddress] },
+  ]) await assert.rejects(validateDraft(shopClient(t), directOrder(edit)))
+  await assert.rejects(validateDraft(shopClient(t, { listed: true }), directOrder()))
+  await assert.rejects(validateDraft(shopClient(t, { listed: true, v4PoolId: zeroHash }), directOrder({ listed: true })))
+  await assert.rejects(validateDraft(shopClient(t, { listingPending: true }), directOrder()))
+  await assert.rejects(validateDraft(shopClient(t), { ...directOrder(), to: player }))
+})
+
+test('AMM approvals and both purchase modes are limited to the round asset and exact quoted fees', async t => {
+  const next = { from: player, world, to: vault, value: 15n, data: encodeFunctionData({ abi: shopAbi, functionName: 'buyNextNFT' }) }
+  const choose = { ...next, value: 35n, data: encodeFunctionData({ abi: shopAbi, functionName: 'buySpecificNFT', args: [10n] }) }
+  const approval = draft(aipro, 'approve', [vault, parseEther('100000')])
+  assert.match(await validateDraft(shopClient(t), approval), /授权本局 NFT/)
+  await assert.rejects(validateDraft(shopClient(t), draft(aipro, 'approve', [vault, 999n])))
+  for (const order of [next, choose]) {
+    const client = shopClient(t)
+    assert.match(await validateDraft(client, order), order === next ? /队首.*#8/ : /指定购买.*#10/)
+    assert.deepEqual(callsOnOneSnapshot(client), [roundReads, [[locker, 'nft', undefined]], [[nft, 'ammVault', undefined]], [
+      [vault, order === next ? 'quoteNormalNativeFee' : 'quoteSpecificNativeFee', undefined],
+      [vault, 'active', undefined], [vault, 'collection', undefined], [vault, 'communityToken', undefined],
+      [vault, 'tokensPerNFT', undefined], [aipro, 'decimals', undefined],
+      order === next ? [vault, 'oldestTokenId', undefined] : [vault, 'inInventory', [10n]],
+    ]])
+    await assert.rejects(validateDraft(shopClient(t), { ...order, value: order.value + 1n }))
+    await assert.rejects(validateDraft(shopClient(t, { collection: player }), order))
+    await assert.rejects(validateDraft(shopClient(t, { communityToken: player }), order))
+    await assert.rejects(validateDraft(shopClient(t, { active: false }), order))
+  }
+  await assert.rejects(validateDraft(shopClient(t, { inInventory: false }), choose))
+  await assert.rejects(validateDraft(shopClient(t, { oldestTokenId: 0n }), next))
 })

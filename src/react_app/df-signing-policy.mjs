@@ -1,5 +1,6 @@
-import { decodeFunctionData, getAddress, keccak256, padHex, parseAbi, parseEther, recoverTypedDataAddress, zeroAddress } from 'viem'
+import { decodeFunctionData, formatUnits, getAddress, keccak256, padHex, parseAbi, parseEther, recoverTypedDataAddress, zeroAddress } from 'viem'
 import gameCalls from './df-game-calls.json' with { type: 'json' }
+import { validateTokenBuy } from './df-token-buy.mjs'
 
 const abi = parseAbi([
   'function df__registerPlayer(string name,address burner)',
@@ -30,6 +31,8 @@ const assetsAbi = parseAbi([
   'function claimExternalRewards() payable',
   'function withdrawPoolsRewards(address[] pools) payable',
   'function buyNextNFT() payable',
+  'function buySpecificNFT(uint256) payable',
+  'function execute(bytes,bytes[],uint256) payable',
   'function list(uint256,uint256)',
   'function cancel(uint256)',
   'function buy(uint256,uint256,uint256)',
@@ -46,6 +49,13 @@ const nftAbi = parseAbi([
   'function communityToken() view returns(address)',
   'function nativePrice() view returns(uint256)',
   'function quoteNormalNativeFee() view returns(uint256)',
+  'function quoteSpecificNativeFee() view returns(uint256)',
+  'function tokensPerNFT() view returns(uint256)',
+  'function collection() view returns(address)',
+  'function active() view returns(bool)',
+  'function oldestTokenId() view returns(uint256)',
+  'function inInventory(uint256) view returns(bool)',
+  'function decimals() view returns(uint8)',
 ])
 const scoreTable = '0x7462646600000000000000000000000044465853746172436f6e666967000000'
 const passTable = '0x7462646600000000000000000000000047616d65506173734e46540000000000'
@@ -231,6 +241,8 @@ export async function validateDraft(client, draft) {
     : []
   const locker = pass.length === 42 ? getAddress(pass) : undefined
   const collection = artifact.length === 42 ? getAddress(artifact) : undefined
+  if (functionName === 'execute')
+    return validateTokenBuy(client, draft, token, args, fixed, snapshot.timestamp)
   if (functionName === 'claimExternalRewards' && sameAddress(draft.to, pool)) return '领取 Dark Forest 游戏奖励'
   if (functionName === 'withdrawPoolsRewards' && sameAddress(draft.to, community) &&
       args[0].length === 1 && sameAddress(args[0][0], pool)) return '领取 Dark Forest 社区奖励'
@@ -270,7 +282,15 @@ export async function validateDraft(client, draft) {
         const [vault] = await client.multicall({ ...fixed, contracts: [
           { address: nft, abi: nftAbi, functionName: 'ammVault' },
         ] })
-        if (vault !== zeroAddress && sameAddress(args[0], vault)) return '授权本局 NFT 购买代币'
+        if (vault !== zeroAddress && sameAddress(args[0], vault)) {
+          const [price, payment, bound] = await client.multicall({ ...fixed, contracts: [
+            { address: vault, abi: nftAbi, functionName: 'tokensPerNFT' },
+            { address: vault, abi: nftAbi, functionName: 'communityToken' },
+            { address: vault, abi: nftAbi, functionName: 'collection' },
+          ] })
+          if (args[1] === price && sameAddress(token, payment) && sameAddress(bound, nft))
+            return '授权本局 NFT 购买代币'
+        }
       }
     }
   }
@@ -284,15 +304,28 @@ export async function validateDraft(client, draft) {
     ] })
     if (draft.value === fee) return '铸造本局 NFT'
   }
-  if (functionName === 'buyNextNFT' && nft && nft !== zeroAddress) {
+  if (['buyNextNFT', 'buySpecificNFT'].includes(functionName) && token && nft && nft !== zeroAddress) {
     const [vault] = await client.multicall({ ...fixed, contracts: [
       { address: nft, abi: nftAbi, functionName: 'ammVault' },
     ] })
-    if (sameAddress(draft.to, vault)) {
-      const [fee] = await client.multicall({ ...fixed, contracts: [
-        { address: vault, abi: nftAbi, functionName: 'quoteNormalNativeFee' },
+    if (vault !== zeroAddress && sameAddress(draft.to, vault)) {
+      const specific = functionName === 'buySpecificNFT'
+      const [fee, active, bound, payment, price, decimals, stock] = await client.multicall({ ...fixed, contracts: [
+        { address: vault, abi: nftAbi, functionName: specific ? 'quoteSpecificNativeFee' : 'quoteNormalNativeFee' },
+        { address: vault, abi: nftAbi, functionName: 'active' },
+        { address: vault, abi: nftAbi, functionName: 'collection' },
+        { address: vault, abi: nftAbi, functionName: 'communityToken' },
+        { address: vault, abi: nftAbi, functionName: 'tokensPerNFT' },
+        { address: token, abi: nftAbi, functionName: 'decimals' },
+        specific
+          ? { address: vault, abi: nftAbi, functionName: 'inInventory', args: [args[0]] }
+          : { address: vault, abi: nftAbi, functionName: 'oldestTokenId' },
       ] })
-      if (draft.value === fee) return '购买本局 NFT'
+      if (!active || !sameAddress(bound, nft) || !sameAddress(payment, token) || !price ||
+          !stock || draft.value !== fee || (specific && args[0] === 0n))
+        throw Error('NFT 费用或库存已变化，请刷新。')
+      const label = specific ? '指定购买 NFT #' + args[0] : '购买队首 NFT（当前 #' + stock + '）'
+      return label + '，支付 ' + formatUnits(price, decimals) + ' 枚游戏代币及下方手续费'
     }
   }
   throw Error('该交易目标或操作不属于当前 Dark Forest 游戏局。')
