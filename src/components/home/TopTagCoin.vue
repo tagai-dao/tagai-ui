@@ -11,6 +11,7 @@ import { handleErrorTip } from '@/utils/notify'
 import CommunityLogo from '@/components/common/CommunityLogo.vue'
 import { isBStockCommunity, refreshRobinhoodBStockRegistry, registerRobinhoodStockCommunities } from '@/config/bstocks'
 import { useChainStore } from '@/stores/chain'
+import { rankFeedTagCoins } from '@/utils/feedTagCoinRanking'
 
 const comStore = useCommunityStore()
 const stateStore = useStateStore()
@@ -39,14 +40,10 @@ const sortedTagCoins = computed(() => {
     return []
   }
   // 按市值排序
-  return comStore.marketCapCommunities
-    .filter((community) => !isBStockCommunity(community, chainStore.activeChainId))
-    .slice()
-    .sort((a, b) => {
-      const marketCapA = parseFloat(a.marketCap as any) || 0
-      const marketCapB = parseFloat(b.marketCap as any) || 0
-      return marketCapB - marketCapA
-    })
+  return rankFeedTagCoins(
+    comStore.marketCapCommunities.filter((community) => !isBStockCommunity(community, chainStore.activeChainId)),
+    chainStore.activeChainId,
+  )
 })
 
 // 获取当前显示的 TagCoin
