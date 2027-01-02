@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { onRequestPost } from '../functions/api/studio-checkout-identity.ts'
+import { nativeGameReview } from '../src/utils/studioCheckoutIdentity.ts'
 
 const origin = 'https://tagai.fun'
 const proof = {code:'a'.repeat(64),verifier:'b'.repeat(64)}
@@ -77,4 +78,88 @@ test('game review binds the exchanged account and wallet to the exact allowed ac
     response = invalid
     assert.equal((await run()).status,403)
   }
+})
+
+test('nativeGameReview accepts pokemonDraw without order, rotates tickets, and enforces order on pokemonMarket', async t => {
+  const wallet = '0x' + 'd'.repeat(40)
+  const initialTicket = 'e'.repeat(64)
+  const rotatedTicket = 'f'.repeat(64)
+  const orderId = '11111111-2222-3333-4444-555555555555'
+  const accountInfo = JSON.stringify({twitterId:'tw1',accessToken:'tok1',ethAddr:wallet.toUpperCase()})
+  const replaced = []
+  // Node may expose localStorage as an accessor. Preserve the original descriptor.
+  for (const [key, value] of Object.entries({
+    location: undefined,
+    localStorage: {getItem: name => name === 'accountInfo' ? accountInfo : null},
+    history: {state:null, replaceState: (_s, _t, url) => replaced.push(String(url))}
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, {configurable:true, writable:true, value})
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else delete globalThis[key]
+    })
+  }
+
+  // First-party launches without tagclaw bypass walletReview
+  globalThis.location = { href: `${origin}/api/pokemon-draw?wallet=${wallet}` }
+  assert.equal(nativeGameReview('pokemonDraw'), null)
+
+  let draftResponse
+  const seenTickets = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).endsWith('/tagclaw/desktop/code')) return Response.json({code: 'a'.repeat(64)})
+    if (String(url) === '/api/studio-checkout-identity') {
+      const payload = JSON.parse(init.body)
+      seenTickets.push({ticket: payload.ticket, signing: payload.signing, approval: payload.approval})
+      return Response.json({
+        id: '17',
+        ticket: payload.signing ? rotatedTicket : payload.ticket,
+        draft: draftResponse,
+      })
+    }
+    throw Error('unexpected fetch: ' + url)
+  })
+
+  // pokemonDraw has no order query param and no draft.order
+  globalThis.location = { href: `${origin}/api/pokemon-draw?wallet=${wallet.toUpperCase()}&tagclaw=1#${initialTicket}` }
+  draftResponse = {accountId:'17', from:wallet, kind:'pokemonDraw', chainId:56, expires:Date.now()+300000}
+  const drawReview = nativeGameReview('pokemonDraw')
+  assert.equal(typeof drawReview, 'function')
+  assert.equal(replaced.at(-1), `${origin}/api/pokemon-draw?wallet=${wallet.toUpperCase()}&tagclaw=1`)
+  await drawReview(false)
+  await drawReview(true)
+  await drawReview(false)
+  assert.deepEqual(seenTickets, [
+    {ticket: initialTicket, signing: false, approval: undefined},
+    {ticket: initialTicket, signing: true, approval: undefined},
+    {ticket: rotatedTicket, signing: false, approval: undefined},
+  ])
+
+  // pokemonDraw rejects unexpected order query param or draft.order
+  draftResponse = {accountId:'17', from:wallet, kind:'pokemonDraw', order:orderId, chainId:56, expires:Date.now()+300000}
+  await assert.rejects(() => drawReview(false), /当前游戏未获得此操作权限/)
+  globalThis.location = { href: `${origin}/api/pokemon-draw?wallet=${wallet}&order=${orderId}&tagclaw=1#${initialTicket}` }
+  draftResponse = {accountId:'17', from:wallet, kind:'pokemonDraw', chainId:56, expires:Date.now()+300000}
+  const drawWithOrderParam = nativeGameReview('pokemonDraw')
+  await assert.rejects(() => drawWithOrderParam(false), /当前游戏未获得此操作权限/)
+
+  // pokemonMarket requires a matching non-empty order and checks step permissions
+  globalThis.location = { href: `${origin}/pokemon-checkout.html?wallet=${wallet}&order=${orderId}&tagclaw=1#${initialTicket}` }
+  draftResponse = {accountId:'17', from:wallet, kind:'pokemonMarket', order:orderId, canApprove:true, canTrade:false, chainId:56, expires:Date.now()+300000}
+  const marketReview = nativeGameReview('pokemonMarket')
+  await marketReview(false, 'approve')
+  await assert.rejects(() => marketReview(false, 'swap'), /当前游戏未获得此操作权限/)
+  draftResponse = {...draftResponse, order:'99999999-2222-3333-4444-555555555555'}
+  await assert.rejects(() => marketReview(false, 'approve'), /当前游戏未获得此操作权限/)
+
+  // pokemonMarket without order query param is rejected even if draft.order is omitted
+  globalThis.location = { href: `${origin}/pokemon-checkout.html?wallet=${wallet}&tagclaw=1#${initialTicket}` }
+  draftResponse = {accountId:'17', from:wallet, kind:'pokemonMarket', chainId:56, expires:Date.now()+300000}
+  const marketWithoutOrder = nativeGameReview('pokemonMarket')
+  await assert.rejects(() => marketWithoutOrder(false, 'buy'), /当前游戏未获得此操作权限/)
+
+  globalThis.location = {href: `${origin}/pokemon-checkout.html?wallet=${wallet}&order=&tagclaw=1#${initialTicket}`}
+  draftResponse = {...draftResponse, order:''}
+  await assert.rejects(nativeGameReview('pokemonMarket')(false, 'buy'), /当前游戏未获得此操作权限/)
 })
