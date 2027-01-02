@@ -94,26 +94,55 @@ function handleKey(event:KeyboardEvent) {
   }
 }
 let mounted = true
+let accountRevision = 0
+const accountChangedMessage = 'TagAI 账号已变化，请返回游戏重新打开商铺。'
+function storageChanged(event: StorageEvent) {
+  if (!review || (event.key !== null && event.key !== 'accountInfo')) return
+  accountRevision++
+  quote.value=undefined
+  balance.value=undefined
+  authorized.value=false
+  session.value=''
+  walletConnected.value=false
+  message.value=accountChangedMessage
+}
 onUnmounted(()=>{
   mounted=false
   clearTimeout(returnTimer)
   window.removeEventListener('message',signerMessage)
   window.removeEventListener('message',panelState)
   window.removeEventListener('keydown',handleKey)
+  window.removeEventListener('storage',storageChanged)
 })
 function save(value:Order) { order.value=value; localStorage.setItem(key,JSON.stringify(value)) }
 async function identify() {
+  if (!isAddress(expected)) throw Error('请返回游戏，以同一个 TagAI 账号重新进入商铺。')
+  if (review) {
+    authorized.value=false
+    session.value=''
+    const revision=accountRevision
+    await review(false)
+    if (!mounted || revision!==accountRevision) throw Error(accountChangedMessage)
+    authorized.value=true
+    session.value=expected
+    return
+  }
   const r=await fetch('https://pokemon.tagai.fun/api/wallet-session',{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(10000)})
   session.value=r.ok ? String((await r.json()).wallet).toLowerCase() : ''
-  if (!isAddress(expected) || session.value!==expected) throw Error('请返回游戏，以同一个 TagAI 账号重新进入商铺。')
+  if (session.value!==expected) throw Error('请返回游戏，以同一个 TagAI 账号重新进入商铺。')
 }
-async function refresh() {
-  await identify()
+async function loadQuote() {
+  const revision=accountRevision
   const result = await readDrawQuote(rpc, expected as Address)
+  if (!mounted || revision!==accountRevision || !owner.value) throw Error(accountChangedMessage)
   balance.value=result.balance
   minimum.value=result.minimum
   quotedGasPrice.value=result.gasPrice
   quote.value=result.price
+}
+async function refresh() {
+  await identify()
+  await loadQuote()
 }
 const walletConnected = ref(false)
 async function resolveSigner(address: Address) {
@@ -138,7 +167,9 @@ async function connectWallet() {
   try {
     await identify()
     if (!owner.value) throw Error('游戏钱包未绑定。')
-    await resolveSigner(owner.value)
+    const address=owner.value
+    await resolveSigner(address)
+    if (!mounted || owner.value!==address) throw Error(accountChangedMessage)
     walletConnected.value=true
     message.value='已连接绑定钱包 · BNB Smart Chain'
   } catch (error) {
@@ -147,7 +178,7 @@ async function connectWallet() {
   } finally {busy.value=false}
 }
 async function send(data:Hash,value:bigint, fixedGasPrice?:bigint) {
-  await identify()
+  if (!review || !authorized.value || !owner.value) await identify()
   const address=owner.value
   if (!address || !mounted || !visible.value) throw Error('请选择游戏账号绑定的钱包，并切换到 BSC。')
   const signer=await resolveSigner(address)
@@ -156,12 +187,24 @@ async function send(data:Hash,value:bigint, fixedGasPrice?:bigint) {
   const [estimate,funds]=await Promise.all([rpc.estimateGas(tx),rpc.getBalance({address})])
   const gas=(estimate*120n+99n)/100n
   if(funds < value+gas*price) throw Error('BNB 不足以支付抽取金额和网络费。')
-  if(!(await signer.getAddresses()).some(a=>a.toLowerCase()===address) || owner.value!==address || await signer.getChainId()!==56 || !mounted || !visible.value) throw Error('钱包或网络已切换，请重新核对。')
-  if (review) {
-    authorized.value=false
-    await review(true)
-    if (!mounted || !visible.value || owner.value!==address) throw Error('请重新核对游戏账号')
+  // The hosted review can outlive a wallet or network change. Check the
+  // actual signer again after the ticket rotation, just before dispatch.
+  const account = review ? localStorage.getItem('accountInfo') : null
+  if (review) authorized.value=false
+  try {
+    if (owner.value!==address || !mounted || !visible.value) throw Error(accountChangedMessage)
+    if (review) await review(true)
+    const chainId=await signer.getChainId()
+    const addresses=await signer.getAddresses()
+    if (chainId!==56 || !addresses.some(a=>a.toLowerCase()===address))
+      throw Error('钱包或网络已切换，请重新核对。')
+    if (!mounted || !visible.value || owner.value!==address ||
+        (review && account!==localStorage.getItem('accountInfo'))) throw Error(accountChangedMessage)
     authorized.value=true
+  } catch (error) {
+    walletConnected.value=false
+    if (review) session.value=''
+    throw error
   }
   return signer.sendTransaction({...tx,gas,chain:signer.chain})
 }
@@ -241,31 +284,57 @@ async function play(processQueue=false, keep=false) {
   try {
     await navigator.locks.request(key,{ifAvailable:true},async lock=>{
       if(!lock)throw Error('另一窗口正在处理本次抽取。')
-      await identify()
-      if(!owner.value)throw Error('请连接游戏账号对应的 TagAI 钱包。')
       const stored=localStorage.getItem(key)
       if(!stored && order.value) throw Error('这笔订单已在其他页面处理，请重新进入柜台。')
       if(stored)order.value=JSON.parse(stored)
       if(!order.value){
         const accepted=quote.value
         await refresh()
+        if(!owner.value)throw Error('请连接游戏账号对应的 TagAI 钱包。')
         if(!accepted || accepted[2]!==quote.value![2])throw Error('报价已更新，请核对后再次确认。')
         message.value='请在绑定钱包中确认本次抽取…'
         const draw=await send(encodeFunctionData({abi,functionName:'acquire',args:[quote.value![0],minimum.value]}),accepted[2],quotedGasPrice.value)
         save({draw})
+      } else {
+        await identify()
+        if(!owner.value)throw Error('请连接游戏账号对应的 TagAI 钱包。')
       }
       await settle(order.value!,processQueue,keep)
     })
   } catch(e){message.value=e instanceof Error?e.message.split('\n')[0]!:'连接失败，请重试。'}
-  finally {busy.value=false;if(owner.value)rpc.getBalance({address:owner.value}).then(v=>balance.value=v).catch(()=>{})}
+  finally {
+    busy.value=false
+    const address=owner.value
+    if (address) rpc.getBalance({address}).then(v=>{
+      if (mounted && owner.value===address) balance.value=v
+    }).catch(()=>{})
+  }
 }
 async function init() {
-  try{if(review){authorized.value=false;await review(false);authorized.value=true}const saved=localStorage.getItem(key);order.value=saved?JSON.parse(saved):undefined;await refresh();message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'}
-  catch{message.value=authorized.value?'请核对游戏登录与网络后刷新。':'当前游戏授权无效，请返回游戏重试。'}
+  const revision=accountRevision
+  const wasBusy=busy.value
+  busy.value=true
+  try{
+    await identify()
+    const saved=localStorage.getItem(key)
+    order.value=saved?JSON.parse(saved):undefined
+    await loadQuote()
+    message.value=order.value?'有一笔抽取可继续查看。':'准备就绪。'
+  }
+  catch(e){
+    if (!mounted || revision!==accountRevision) return
+    if(review && !authorized.value){
+      const detail = e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ? e.message.split('\n')[0]! : ''
+      message.value = detail || '当前游戏授权无效，请返回游戏重试。'
+    } else {
+      message.value = '请核对游戏登录与网络后刷新。'
+    }
+  } finally { busy.value=wasBusy }
 }
 onMounted(()=>{
   window.addEventListener('message',signerMessage)
   window.addEventListener('keydown',handleKey)
+  if (review) window.addEventListener('storage',storageChanged)
   if (embedded) {
     window.addEventListener('message',panelState)
     window.parent.postMessage('pokemon:gacha:ready',gameOrigin)

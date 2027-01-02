@@ -51,7 +51,10 @@ export function nativeGameReview(kind: 'pokemonMarket' | 'pokemonDraw') {
   return async (signing: boolean, step?: 'approve' | 'swap' | 'buy') => {
     const current = await walletReview(ticket, signing, signing && step === 'approve')
     const draft = current.draft
-    if (draft.kind !== kind || draft.from !== wallet || draft.order !== order || Date.now() >= draft.expires ||
+    const orderValid = kind === 'pokemonMarket'
+      ? typeof order === 'string' && order.length > 0 && draft.order === order
+      : order === null && draft.order === undefined
+    if (draft.kind !== kind || draft.from !== wallet || !orderValid || Date.now() >= draft.expires ||
         (step === 'approve' && !draft.canApprove) || (step === 'swap' && !draft.canTrade))
       throw Error('当前游戏未获得此操作权限，请返回游戏重新授权。')
     ticket = current.ticket
