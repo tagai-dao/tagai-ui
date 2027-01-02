@@ -163,3 +163,40 @@ test('nativeGameReview accepts pokemonDraw without order, rotates tickets, and e
   draftResponse = {...draftResponse, order:''}
   await assert.rejects(nativeGameReview('pokemonMarket')(false, 'buy'), /当前游戏未获得此操作权限/)
 })
+
+test('Pages review rejects redirects without following them and separates outages from permission denials', async t => {
+  const wallet='0x'+'9'.repeat(40), ticket='e'.repeat(64)
+  const input={...proof,ticket,signing:false}
+  let upstream
+  const hops=[]
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    hops.push([url,init.redirect])
+    if (url.endsWith('/exchange')) return Response.json({token:'c'.repeat(64),account:{id:'17',walletAddress:wallet}})
+    if (url.endsWith('/session')) return new Response(null,{status:204})
+    return upstream()
+  })
+  for (const [reply,status] of [
+    [()=>Response.redirect('https://other.example',307),503],
+    [()=>new Response(null,{status:503}),503],
+    [()=>{throw Error('unavailable')},503],
+    [()=>new Response('<html>'),503],
+    [()=>new Response(null,{status:403}),403],
+    [()=>Response.json({ticket,permission:'nftDraw',draft:{
+      accountId:'17',from:wallet,kind:'pokemonDraw',chainId:56,gameId:'1'.repeat(64),
+      version:'2'.repeat(64),expires:Date.now()+60000
+    }}),200],
+  ]) {
+    upstream=reply
+    hops.length=0
+    const response=await onRequestPost({request:request(input)})
+    assert.equal(response.status,status)
+    assert.deepEqual(hops,[
+      ['https://bsc-api.tagai.fun/tagclaw/desktop/exchange','manual'],
+      ['https://bsc-api.tagai.fun/tagclaw/desktop/session','manual'],
+      ['https://play.tagclaw.com/_play/wallet-review','manual'],
+    ])
+    const data=await response.json()
+    assert.equal(data.code,status===503?'review_unavailable':undefined)
+    if (status!==200) assert.ok(!data.ticket && !data.draft && !data.id)
+  }
+})

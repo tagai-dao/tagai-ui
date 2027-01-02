@@ -14,10 +14,10 @@ const token = 'a'.repeat(64),
 const draw = '/api/pokemon-draw',
   dir = path.resolve(process.argv[2] || 'dist'),
   status = '[role=status]'
-const quote = encodeFunctionResult({
+const quoteResult = (balance) => encodeFunctionResult({
   abi: multicall3Abi,
   functionName: 'aggregate3',
-  result: [[10n, 1n, 11n], [1n], [1000000000000000000n]].map((a) => ({
+  result: [[10n, 1n, 11n], [1n], [balance]].map((a) => ({
     success: true,
     returnData: encodeAbiParameters(
       a.map(() => ({ type: 'uint256' })),
@@ -79,6 +79,9 @@ async function run(browser, name) {
       if (f === '/api/studio-checkout-identity') {
         const data = req.postDataJSON()
         reviews++
+        if (name === 'outage' && reviews === 1)
+          return reply({ code: 'review_unavailable', error: '游戏授权服务暂不可用' }, 503)
+        if (name === 'denied') return reply({error: '当前游戏版本或钱包授权已失效'}, 403)
         if (data.signing) {
           signs++
           if (name === 'sign-failed') return reply({ error: '授权已失效' }, 403)
@@ -133,7 +136,8 @@ async function run(browser, name) {
               localStorage.removeItem('accountInfo')
               window.dispatchEvent(new StorageEvent('storage', { key: 'accountInfo' }))
             })
-          result = quote
+          if (name === 'rpc-down') return reply({jsonrpc: '2.0', id, error: {code:-32000, message:'unavailable'}})
+          result = quoteResult(name === 'low-balance' ? 4n : 1000000000000000000n)
         }
         if (result === undefined) throw Error(method)
         return reply({ jsonrpc: '2.0', id, result })
@@ -162,7 +166,28 @@ async function run(browser, name) {
     )
     const message = () => p.locator(status).innerText()
     assert.equal(new URL(p.url()).hash, '')
-    if (['wrong-wallet', 'expired', 'missing', 'order'].includes(name)) {
+    assert.doesNotMatch(await p.locator('main').innerText(), /读取中…/)
+    if (name === 'outage') {
+      assert.match(await message(), /仅显示链上报价与余额/)
+      assert.equal(await p.locator('aside strong').innerText(), '1 BNB')
+      assert.equal(await p.locator('section b').innerText(), '0.000000000000000011 BNB')
+      assert.equal(await p.locator('section button').count(), 0)
+      await p.keyboard.press('s')
+      assert.equal(await p.evaluate(() => window.sends), 0)
+      await p.getByRole('button', {name:'刷新'}).click()
+      await button.waitFor()
+      await p.waitForFunction(() => document.querySelector('aside button')?.disabled === false)
+      assert.equal(await message(), '准备就绪。')
+      assert.equal(reviews, 2)
+      assert.equal(quotes, 2)
+    } else if (name === 'rpc-down') {
+      assert.equal(await p.locator('section b').innerText(), '暂不可用')
+      assert.equal(await p.locator('aside strong').innerText(), '暂不可用')
+      assert.equal(signs, 0)
+    } else if (name === 'low-balance') {
+      assert.match(await p.locator('main').innerText(), /还差 0\.000000000000000007 BNB/)
+      assert.equal(signs, 0)
+    } else if (['wrong-wallet', 'expired', 'missing', 'order', 'denied'].includes(name)) {
       assert.equal(await button.count(), 0)
       assert.equal(quotes, 0)
     } else if (name === 'switch-quote') {
@@ -209,6 +234,10 @@ async function run(browser, name) {
   try {
     for (const name of [
       'hosted',
+      'outage',
+      'denied',
+      'rpc-down',
+      'low-balance',
       'direct',
       'wrong-wallet',
       'expired',

@@ -1,5 +1,7 @@
 const hex = (buffer: ArrayBuffer | Uint8Array) => Array.from(new Uint8Array(buffer as ArrayBuffer), b => b.toString(16).padStart(2,'0')).join('')
 
+export class StudioReviewUnavailable extends Error {}
+
 async function exchange(twitterId: string, accessToken: string, review?: {ticket: string, signing: boolean, approval?: boolean}) {
   const verifier = hex(crypto.getRandomValues(new Uint8Array(32)))
   const challenge = hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)))
@@ -15,6 +17,8 @@ async function exchange(twitterId: string, accessToken: string, review?: {ticket
   const identity = await fetch('/api/studio-checkout-identity',{method:'POST', redirect:'error',
     signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/json'},body:JSON.stringify({code,verifier,...review})})
   const result = await identity.json().catch(() => null)
+  if (review && identity.status === 503 && result?.code === 'review_unavailable')
+    throw new StudioReviewUnavailable('游戏授权服务暂不可用，请稍后刷新。')
   if (!identity.ok) throw Error(result?.error || '暂时无法核对 Studio 账号，请重试。')
   if (typeof result?.id !== 'string' || !/^[1-9][0-9]{0,19}$/.test(result.id)) throw Error('账号验证响应无效，请重试。')
   return result
