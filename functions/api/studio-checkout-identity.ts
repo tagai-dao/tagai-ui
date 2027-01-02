@@ -24,13 +24,19 @@ export const onRequestPost = async ({request}: {request: Request}) => {
     if (typeof walletAddress !== 'string' || !/^0x[a-f0-9]{40}$/i.test(walletAddress))
       return reply({error:'当前账号未绑定有效钱包'},403)
     const wallet = walletAddress.toLowerCase()
+    // Pages production uses a compatibility date that rejects redirect: 'error'
+    // before dispatch. Keep tickets on this origin and reject every non-2xx.
+    const unavailable = () => reply({code:'review_unavailable',error:'游戏授权服务暂不可用，请稍后刷新。'},503)
     const review = await fetch('https://play.tagclaw.com/_play/wallet-review', {
-      method:'POST', redirect:'error', signal:AbortSignal.timeout(6000),
+      method:'POST', redirect:'manual', signal:AbortSignal.timeout(6000),
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({accountId:id, wallet, ticket:input!.ticket, signing:input!.signing, approval:input!.approval})
-    })
+    }).catch(() => null)
+    if (!review || review.status >= 500 || review.status === 429 || (review.status >= 300 && review.status < 400))
+      return unavailable()
     if (!review.ok) return reply({error:'当前游戏版本或钱包授权已失效，请重新进入游戏。'},403)
-    const result = await review.json() as any
+    const result = await review.json().catch(() => null) as any
+    if (!result) return unavailable()
     const required = new Map([['item','itemPayment'], ['market','nftPurchase'], ['draw','nftDraw'],
       ['pokemonDraw','nftDraw'], ['pokemonMarket','nftPurchase']])
     const direct = ['nativePayment','nftPurchase','nftSell','nftMint','nftTransfer',

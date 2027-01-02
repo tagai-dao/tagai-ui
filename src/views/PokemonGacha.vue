@@ -21,12 +21,15 @@ const nft = parseAbi(['function ownerOf(uint256) view returns (address)','functi
 const rpc = createPublicClient({chain:bsc, transport:fallback(
   ['https://bsc-rpc.publicnode.com','https://bsc-dataseed.bnbchain.org','https://rpc-bsc.48.club']
     .map(url=>http(url,{timeout:4000,retryCount:0})),{retryCount:0})})
-import {nativeGameReview} from '@/utils/studioCheckoutIdentity'
+import {nativeGameReview, StudioReviewUnavailable} from '@/utils/studioCheckoutIdentity'
 const review = nativeGameReview('pokemonDraw')
 const authorized = ref(!review)
 const params = new URLSearchParams(location.search)
 const expected = (params.get('wallet') || '').toLowerCase()
 const session = ref(''), balance = ref<bigint>(), quote = ref<readonly [bigint,bigint,bigint]>(), minimum = ref(0n)
+const previewPrice = ref<readonly [bigint,bigint,bigint]>()
+const displayedPrice = computed(() => quote.value ?? previewPrice.value)
+const loading = ref(true)
 const owner = computed(() => isAddress(expected) && session.value === expected ? expected as Address : undefined)
 const key = 'pokemon:begbet:56:'+core+':'+expected
 type Order = {draw:Hash, keep?:Hash}
@@ -99,6 +102,7 @@ const accountChangedMessage = 'TagAI 账号已变化，请返回游戏重新打�
 function storageChanged(event: StorageEvent) {
   if (!review || (event.key !== null && event.key !== 'accountInfo')) return
   accountRevision++
+  previewPrice.value=undefined
   quote.value=undefined
   balance.value=undefined
   authorized.value=false
@@ -310,10 +314,26 @@ async function play(processQueue=false, keep=false) {
     }).catch(()=>{})
   }
 }
+// An upstream outage may still allow a public price and balance lookup.
+// Do not restore orders, grant wallet access or populate the trade quote.
+async function previewDuringOutage(revision:number) {
+  const saved=localStorage.getItem('accountInfo')
+  const account=JSON.parse(saved || 'null')
+  if (!isAddress(expected) || account?.ethAddr?.toLowerCase()!==expected) return
+  const result=await readDrawQuote(rpc,expected)
+  if (!mounted || revision!==accountRevision || saved!==localStorage.getItem('accountInfo')) return
+  previewPrice.value=result.price
+  balance.value=result.balance
+  message.value='仅显示链上报价与余额。游戏授权服务暂不可用，请稍后刷新。'
+}
 async function init() {
   const revision=accountRevision
   const wasBusy=busy.value
   busy.value=true
+  loading.value=true
+  quote.value=undefined
+  previewPrice.value=undefined
+  balance.value=undefined
   try{
     await identify()
     const saved=localStorage.getItem(key)
@@ -326,10 +346,14 @@ async function init() {
     if(review && !authorized.value){
       const detail = e instanceof Error && /[\u4e00-\u9fff]/.test(e.message) ? e.message.split('\n')[0]! : ''
       message.value = detail || '当前游戏授权无效，请返回游戏重试。'
+      if (e instanceof StudioReviewUnavailable) {
+        try { await previewDuringOutage(revision) }
+        catch { /* Keep the authorization error when public RPC is unavailable. */ }
+      }
     } else {
       message.value = '请核对游戏登录与网络后刷新。'
     }
-  } finally { busy.value=wasBusy }
+  } finally { loading.value=false; busy.value=wasBusy }
 }
 onMounted(()=>{
   window.addEventListener('message',signerMessage)
@@ -366,7 +390,8 @@ async function reset() {
 <section aria-label="卡牌揭晓"><h2>{{ card ? '抽取结果' : '卡牌揭晓' }}</h2>
 <article v-if="card"><img v-if="card.image" :src="card.image" alt="本次抽取的资产"><h3>{{card.name}}</h3><p>{{card.grade}}</p><small>Token #{{card.id}}</small></article>
 <p v-else>每抽一件，可能获得宝可梦卡、其他 Renaiss 收藏卡或 bStocks 代币包。</p>
-<p v-if="!order">本次价格 <b>{{quote ? formatEther(quote[2])+' BNB' : '读取中…'}}</b> <span v-if="quote">（含随机数费用 {{formatEther(quote[1])}} BNB）</span> · 网络费另计</p>
+<p v-if="!order">本次价格 <b>{{displayedPrice ? formatEther(displayedPrice[2])+' BNB' : loading ? '读取中…' : '暂不可用'}}</b> <span v-if="displayedPrice">（含随机数费用 {{formatEther(displayedPrice[1])}} BNB）</span> · 网络费另计</p>
+<p v-if="!order && displayedPrice && balance!==undefined && balance<displayedPrice[2]">本次抽取还差 {{formatEther(displayedPrice[2]-balance)}} BNB，另需支付网络费。</p>
 <p role="status">{{message}}</p>
 <template v-if="authorized">
 <button v-if="embedded" ref="primary" @click="openSigner">打开钱包签名页 · S</button>
@@ -374,7 +399,7 @@ async function reset() {
 <button v-else-if="!done" ref="primary" :disabled="busy || !owner || (!order && !quote)" @click="play(processAvailable,keepAvailable)">
 {{ busy?'处理中…':processAvailable?'处理分配（网络费）':keepAvailable?'保留到钱包':order?'查看本次抽取':'签名并抽取' }} · S</button>
 <button v-else ref="primary" @click="reset">完成 · S</button></template></section>
-<aside><h2>我的钱包</h2><strong>{{ balance===undefined?'—':formatEther(balance) }} BNB</strong>
+<aside><h2>我的钱包</h2><strong>{{ balance===undefined ? (loading ? '读取中…' : '暂不可用') : formatEther(balance)+' BNB' }}</strong>
 
 <button :disabled="busy" @click="init">刷新</button>
 <button v-if="fromGame" @click="returnToGame">返回游戏</button><p v-if="returnHint" role="status">{{returnHint}}</p></aside></div></main>
